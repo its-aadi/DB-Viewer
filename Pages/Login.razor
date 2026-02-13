@@ -1,0 +1,100 @@
+@page "/login"
+@using Microsoft.AspNetCore.Components.Authorization
+@attribute [AllowAnonymous]
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject NavigationManager NavigationManager
+
+<PageTitle>Login - Database Viewer</PageTitle>
+
+<div class="login-container">
+    <div class="login-card">
+        <div class="login-header">
+            <div class="login-icon">
+                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M12 12C14.7614 12 17 9.76142 17 7C17 4.23858 14.7614 2 12 2C9.23858 2 7 4.23858 7 7C7 9.76142 9.23858 12 12 12Z" stroke="currentColor" stroke-width="2"/>
+                    <path d="M20.59 22C20.59 18.13 16.74 15 12 15C7.26 15 3.41 18.13 3.41 22" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+            </div>
+            <h1 class="login-title">Database Viewer</h1>
+            <p class="login-subtitle">Windows Authentication Required</p>
+        </div>
+
+        <div class="login-content">
+            @if (isAuthenticating)
+            {
+                <div class="login-loading">
+                    <div class="spinner-small"></div>
+                    <p>Authenticating with Windows credentials...</p>
+                </div>
+            }
+            else if (authState?.User?.Identity?.IsAuthenticated == true)
+            {
+                <div class="login-success">
+                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" class="success-icon">
+                        <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2" fill="none"/>
+                        <path d="M8 12L11 15L16 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <h3>Authentication Successful</h3>
+                    <p>Welcome, <strong>@authState.User.Identity.Name</strong></p>
+                    <p class="login-info">Redirecting to application...</p>
+                </div>
+            }
+            else
+            {
+                <div class="login-form">
+                    <div class="login-message">
+                        <p>This application requires Windows Authentication.</p>
+                        <p>Please use your Windows credentials to continue.</p>
+                    </div>
+                    <button class="btn-login" @onclick="AuthenticateUser">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <rect x="3" y="11" width="18" height="11" rx="2" stroke="currentColor" stroke-width="2"/>
+                            <path d="M7 11V7C7 4.23858 9.23858 2 12 2C14.7614 2 17 4.23858 17 7V11" stroke="currentColor" stroke-width="2"/>
+                        </svg>
+                        Sign in with Windows
+                    </button>
+                </div>
+            }
+        </div>
+
+        <div class="login-footer">
+            <p class="login-help">Your Windows credentials will be used automatically by your browser.</p>
+        </div>
+    </div>
+</div>
+
+@code {
+    private bool isAuthenticating = false;
+    private AuthenticationState? authState;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CheckAuthentication();
+    }
+
+    private async Task CheckAuthentication()
+    {
+        authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        
+        if (authState?.User?.Identity?.IsAuthenticated == true)
+        {
+            // User is authenticated, redirect to main page after a short delay
+            await Task.Delay(1500);
+            NavigationManager.NavigateTo("/");
+        }
+    }
+
+    private async Task AuthenticateUser()
+    {
+        isAuthenticating = true;
+        StateHasChanged();
+
+        // Trigger authentication challenge by navigating to a protected route
+        // The server will automatically challenge for Windows Authentication
+        await Task.Delay(500);
+        
+        // Force a page reload to trigger Windows Authentication
+        NavigationManager.NavigateTo("/", forceLoad: true);
+    }
+}
+

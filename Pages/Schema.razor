@@ -1,0 +1,722 @@
+@page "/schema"
+@using DatabaseViewer.Services
+@inject DatabaseService DatabaseService
+@inject SchemaService SchemaService
+@inject RelationshipService RelationshipService
+@inject ToastService ToastService
+@inject AppStateService AppStateService
+@inject NavigationManager NavigationManager
+@inject IJSRuntime JSRuntime
+
+<PageTitle>Schema Analysis</PageTitle>
+
+<div class="schema-container">
+    @if (!DatabaseService.IsConnected)
+    {
+        <div class="no-connection-message">
+            <div class="no-connection-icon">
+                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M13 2L3 14H12L11 22L21 10H12L13 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+            </div>
+            <h2>Database Not Connected</h2>
+            <p>Please connect to a database to view schema information.</p>
+            <button class="btn btn-primary" @onclick="NavigateToConnection">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M13 2L3 14H12L11 22L21 10H12L13 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                Go to Connection
+            </button>
+        </div>
+    }
+    else
+    {
+        <div class="schema-header">
+            <div>
+                <h2>Schema Analysis</h2>
+                <p class="schema-subtitle">Inspect table structures, indexes, constraints, and properties</p>
+            </div>
+            @if (!string.IsNullOrEmpty(selectedTableName))
+            {
+                <button class="btn btn-secondary" @onclick="RefreshSchema" disabled="@isRefreshing">
+                    @if (isRefreshing)
+                    {
+                        <span>Refreshing...</span>
+                    }
+                    else
+                    {
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M3 12C3 4.5885 4.5885 3 12 3C19.4115 3 21 4.5885 21 12C21 19.4115 19.4115 21 12 21C4.5885 21 3 19.4115 3 12Z" stroke="currentColor" stroke-width="2"/>
+                            <path d="M12 8V12L16 14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                        </svg>
+                        <span>Refresh Schema</span>
+                    }
+                </button>
+            }
+        </div>
+
+        @if (AppStateService.Tables == null)
+        {
+            <div class="loading-message">
+                <p>Loading tables...</p>
+            </div>
+        }
+        else if (AppStateService.Tables.Count == 0)
+        {
+            <div class="no-tables-message">
+                <p>No tables found in the database.</p>
+            </div>
+        }
+        else
+        {
+            <div class="schema-table-selector">
+                <label for="tableSelect">Select Table:</label>
+                <select id="tableSelect" class="form-select" @bind="selectedTableName" @bind:after="LoadSchema">
+                    <option value="">-- Select a table --</option>
+                    @foreach (var table in AppStateService.Tables)
+                    {
+                        <option value="@table">@table</option>
+                    }
+                </select>
+            </div>
+
+            @if (!string.IsNullOrEmpty(selectedTableName))
+            {
+                <div class="schema-content">
+                    <div class="schema-tabs">
+                        <button class="schema-tab @(activeTab == "columns" ? "active" : "")" @onclick="@(() => SetActiveTab("columns"))">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2" fill="none"/>
+                                <line x1="3" y1="9" x2="21" y2="9" stroke="currentColor" stroke-width="2"/>
+                                <line x1="9" y1="3" x2="9" y2="21" stroke="currentColor" stroke-width="2"/>
+                            </svg>
+                            Columns
+                        </button>
+                        <button class="schema-tab @(activeTab == "indexes" ? "active" : "")" @onclick="@(() => SetActiveTab("indexes"))">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <path d="M13 2L3 14H12L11 22L21 10H12L13 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                            Indexes
+                        </button>
+                        <button class="schema-tab @(activeTab == "constraints" ? "active" : "")" @onclick="@(() => SetActiveTab("constraints"))">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <path d="M9 11L12 14L22 4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path d="M21 12V19C21 19.5304 20.7893 20.0391 20.4142 20.4142C20.0391 20.7893 19.5304 21 19 21H5C4.46957 21 3.96086 20.7893 3.58579 20.4142C3.21071 20.0391 3 19.5304 3 19V5C3 4.46957 3.21071 3.96086 3.58579 3.58579C3.96086 3.21071 4.46957 3 5 3H16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                            Constraints
+                        </button>
+                        <button class="schema-tab @(activeTab == "relationships" ? "active" : "")" @onclick="@(() => SetActiveTab("relationships"))">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <path d="M17 21V19C17 17.9391 16.5786 16.9217 15.8284 16.1716C15.0783 15.4214 14.0609 15 13 15H5C3.93913 15 2.92172 15.4214 2.17157 16.1716C1.42143 16.9217 1 17.9391 1 19V21" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path d="M9 11C11.2091 11 13 9.20914 13 7C13 4.79086 11.2091 3 9 3C6.79086 3 5 4.79086 5 7C5 9.20914 6.79086 11 9 11Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path d="M23 21V19C22.9993 18.1137 22.7044 17.2528 22.1614 16.5523C21.6184 15.8519 20.8581 15.3516 20 15.13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path d="M16 3.13C16.8604 3.35031 17.623 3.85071 18.1676 4.55232C18.7122 5.25392 19.0078 6.11683 19.0078 7.005C19.0078 7.89318 18.7122 8.75608 18.1676 9.45769C17.623 10.1593 16.8604 10.6597 16 10.88" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                            Relationships
+                        </button>
+                        <button class="schema-tab @(activeTab == "properties" ? "active" : "")" @onclick="@(() => SetActiveTab("properties"))">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/>
+                                <path d="M12 6V12L16 14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                            </svg>
+                            Properties
+                        </button>
+                    </div>
+
+                    <div class="schema-tab-content">
+                        @if (activeTab == "columns" && columns != null)
+                        {
+                            <div class="schema-section">
+                                <div class="schema-section-header">
+                                    <h3>Columns</h3>
+                                    <button class="btn btn-sm btn-primary" @onclick="ExportSchema">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                            <path d="M14 2H6C5.46957 2 4.96086 2.21071 4.58579 2.58579C4.21071 2.96086 4 3.46957 4 4V20C4 20.5304 4.21071 21.0391 4.58579 21.4142C4.96086 21.7893 5.46957 22 6 22H18C18.5304 22 19.0391 21.7893 19.4142 21.4142C19.7893 21.0391 20 20.5304 20 20V8L14 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                            <path d="M14 2V8H20" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                        </svg>
+                                        Export DDL
+                                    </button>
+                                </div>
+                                <div class="schema-table-wrapper">
+                                    <table class="schema-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Column Name</th>
+                                                <th>Data Type</th>
+                                                <th>Max Length</th>
+                                                <th>Nullable</th>
+                                                <th>Default</th>
+                                                <th>Identity</th>
+                                                <th>Precision</th>
+                                                <th>Scale</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @foreach (var col in columns)
+                                            {
+                                                <tr>
+                                                    <td><strong>@col.ColumnName</strong></td>
+                                                    <td>@col.DataType</td>
+                                                    <td>@(col.MaxLength?.ToString() ?? "-")</td>
+                                                    <td>
+                                                        <span class="schema-badge @(col.IsNullable ? "badge-yes" : "badge-no")">
+                                                            @(col.IsNullable ? "YES" : "NO")
+                                                        </span>
+                                                    </td>
+                                                    <td>@(col.DefaultValue ?? "-")</td>
+                                                    <td>
+                                                        @if (col.IsIdentity)
+                                                        {
+                                                            <span class="schema-badge badge-yes">YES</span>
+                                                        }
+                                                        else
+                                                        {
+                                                            <span>-</span>
+                                                        }
+                                                    </td>
+                                                    <td>@(col.NumericPrecision?.ToString() ?? "-")</td>
+                                                    <td>@(col.NumericScale?.ToString() ?? "-")</td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        }
+                        else if (activeTab == "indexes" && tableIndexes != null)
+                        {
+                            <div class="schema-section">
+                                <div class="schema-section-header">
+                                    <h3>Indexes</h3>
+                                </div>
+                                @if (tableIndexes.Count == 0)
+                                {
+                                    <p class="schema-empty">No indexes found for this table.</p>
+                                }
+                                else
+                                {
+                                    <div class="schema-indexes-list">
+                                        @foreach (var index in tableIndexes)
+                                        {
+                                            <div class="schema-index-card">
+                                                <div class="schema-index-header">
+                                                    <div>
+                                                        <strong>@index.IndexName</strong>
+                                                        <span class="schema-index-type">@index.IndexType</span>
+                                                        @if (index.IsUnique)
+                                                        {
+                                                            <span class="schema-badge badge-yes">UNIQUE</span>
+                                                        }
+                                                    </div>
+                                                </div>
+                                                <div class="schema-index-columns">
+                                                    <span class="schema-label">Columns:</span>
+                                                    <span>@string.Join(", ", index.Columns)</span>
+                                                </div>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                        else if (activeTab == "constraints" && tableConstraints != null)
+                        {
+                            <div class="schema-section">
+                                <div class="schema-section-header">
+                                    <h3>Constraints</h3>
+                                </div>
+                                @if (tableConstraints.Count == 0)
+                                {
+                                    <p class="schema-empty">No constraints found for this table.</p>
+                                }
+                                else
+                                {
+                                    <div class="schema-constraints-list">
+                                        @{
+                                            var pkConstraints = tableConstraints.Where(c => c.ConstraintType == "PRIMARY KEY").ToList();
+                                            var fkConstraints = tableConstraints.Where(c => c.ConstraintType == "FOREIGN KEY").ToList();
+                                            var uniqueConstraints = tableConstraints.Where(c => c.ConstraintType == "UNIQUE").ToList();
+                                            var checkConstraints = tableConstraints.Where(c => c.ConstraintType == "CHECK").ToList();
+                                            var defaultConstraints = tableConstraints.Where(c => c.ConstraintType == "DEFAULT").ToList();
+                                        }
+                                        
+                                        @if (pkConstraints.Any())
+                                        {
+                                            <div class="schema-constraint-group">
+                                                <h4 class="constraint-group-title">Primary Keys</h4>
+                                                @foreach (var constraint in pkConstraints)
+                                                {
+                                                    <div class="schema-constraint-card">
+                                                        <div class="constraint-name"><strong>@constraint.ConstraintName</strong></div>
+                                                        <div class="constraint-details">
+                                                            <span class="schema-label">Columns:</span> @string.Join(", ", constraint.Columns)
+                                                        </div>
+                                                    </div>
+                                                }
+                                            </div>
+                                        }
+
+                                        @if (fkConstraints.Any())
+                                        {
+                                            <div class="schema-constraint-group">
+                                                <h4 class="constraint-group-title">Foreign Keys</h4>
+                                                @foreach (var constraint in fkConstraints)
+                                                {
+                                                    <div class="schema-constraint-card">
+                                                        <div class="constraint-name"><strong>@constraint.ConstraintName</strong></div>
+                                                        <div class="constraint-details">
+                                                            <div><span class="schema-label">Columns:</span> @string.Join(", ", constraint.Columns)</div>
+                                                            @if (!string.IsNullOrEmpty(constraint.ReferencedTable))
+                                                            {
+                                                                <div><span class="schema-label">References:</span> @constraint.ReferencedTable.@(constraint.ReferencedColumn ?? string.Join(", ", constraint.Columns))</div>
+                                                            }
+                                                        </div>
+                                                    </div>
+                                                }
+                                            </div>
+                                        }
+
+                                        @if (uniqueConstraints.Any())
+                                        {
+                                            <div class="schema-constraint-group">
+                                                <h4 class="constraint-group-title">Unique Constraints</h4>
+                                                @foreach (var constraint in uniqueConstraints)
+                                                {
+                                                    <div class="schema-constraint-card">
+                                                        <div class="constraint-name"><strong>@constraint.ConstraintName</strong></div>
+                                                        <div class="constraint-details">
+                                                            <span class="schema-label">Columns:</span> @string.Join(", ", constraint.Columns)
+                                                        </div>
+                                                    </div>
+                                                }
+                                            </div>
+                                        }
+
+                                        @if (checkConstraints.Any())
+                                        {
+                                            <div class="schema-constraint-group">
+                                                <h4 class="constraint-group-title">Check Constraints</h4>
+                                                @foreach (var constraint in checkConstraints)
+                                                {
+                                                    <div class="schema-constraint-card">
+                                                        <div class="constraint-name"><strong>@constraint.ConstraintName</strong></div>
+                                                        <div class="constraint-details">
+                                                            @if (!string.IsNullOrEmpty(constraint.CheckExpression))
+                                                            {
+                                                                <code>@constraint.CheckExpression</code>
+                                                            }
+                                                        </div>
+                                                    </div>
+                                                }
+                                            </div>
+                                        }
+
+                                        @if (defaultConstraints.Any())
+                                        {
+                                            <div class="schema-constraint-group">
+                                                <h4 class="constraint-group-title">Default Constraints</h4>
+                                                @foreach (var constraint in defaultConstraints)
+                                                {
+                                                    <div class="schema-constraint-card">
+                                                        <div class="constraint-name"><strong>@constraint.ConstraintName</strong></div>
+                                                        <div class="constraint-details">
+                                                            <span class="schema-label">Column:</span> @string.Join(", ", constraint.Columns)
+                                                            @if (!string.IsNullOrEmpty(constraint.CheckExpression))
+                                                            {
+                                                                <span class="schema-label">Default:</span> <code>@constraint.CheckExpression</code>
+                                                            }
+                                                        </div>
+                                                    </div>
+                                                }
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                        else if (activeTab == "relationships" && tableRelationships != null)
+                        {
+                            <div class="schema-section">
+                                <div class="schema-section-header">
+                                    <h3>Relationships</h3>
+                                </div>
+                                @if (tableRelationships.Count == 0)
+                                {
+                                    <p class="schema-empty">No foreign key relationships found for this table.</p>
+                                }
+                                else
+                                {
+                                    <div class="schema-relationships-list">
+                                        @foreach (var rel in tableRelationships)
+                                        {
+                                            <div class="schema-relationship-card" @onclick="@(() => ShowRelationshipDetails(rel))">
+                                                <div class="relationship-card-header">
+                                                    <div class="relationship-card-icon">
+                                                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                                            <path d="M13 2L3 14H12L11 22L21 10H12L13 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                                        </svg>
+                                                    </div>
+                                                    <div class="relationship-card-content">
+                                                        <div class="relationship-key-name">
+                                                            @if (rel.ParentTable == selectedTableName)
+                                                            {
+                                                                <span><strong>@rel.ParentTable</strong> → @rel.ChildTable</span>
+                                                            }
+                                                            else
+                                                            {
+                                                                <span>@rel.ParentTable → <strong>@rel.ChildTable</strong></span>
+                                                            }
+                                                        </div>
+                                                        <div class="relationship-columns">
+                                                            @rel.ParentColumn → @rel.ChildColumn
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                        else if (activeTab == "properties" && tableProperties != null)
+                        {
+                            <div class="schema-section">
+                                <div class="schema-section-header">
+                                    <h3>Table Properties</h3>
+                                </div>
+                                <div class="schema-properties-grid">
+                                    <div class="schema-property-card">
+                                        <div class="property-icon">
+                                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                                <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2" fill="none"/>
+                                                <line x1="3" y1="9" x2="21" y2="9" stroke="currentColor" stroke-width="2"/>
+                                                <line x1="9" y1="3" x2="9" y2="21" stroke="currentColor" stroke-width="2"/>
+                                            </svg>
+                                        </div>
+                                        <div class="property-content">
+                                            <div class="property-label">Table Name</div>
+                                            <div class="property-value">@tableProperties.TableName</div>
+                                        </div>
+                                    </div>
+                                    <div class="schema-property-card">
+                                        <div class="property-icon">
+                                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                                <path d="M21 16V8C21 7.46957 20.7893 6.96086 20.4142 6.58579C20.0391 6.21071 19.5304 6 19 6H5C4.46957 6 3.96086 6.21071 3.58579 6.58579C3.21071 6.96086 3 7.46957 3 8V16C3 16.5304 3.21071 17.0391 3.58579 17.4142C3.96086 17.7893 4.46957 18 5 18H19C19.5304 18 20.0391 17.7893 20.4142 17.4142C20.7893 17.0391 21 16.5304 21 16Z" stroke="currentColor" stroke-width="2"/>
+                                                <path d="M7 10H17M7 14H12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                            </svg>
+                                        </div>
+                                        <div class="property-content">
+                                            <div class="property-label">Row Count</div>
+                                            <div class="property-value">@tableProperties.RowCount.ToString("N0")</div>
+                                        </div>
+                                    </div>
+                                    <div class="schema-property-card">
+                                        <div class="property-icon">
+                                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                                <path d="M21 16V8C21 7.46957 20.7893 6.96086 20.4142 6.58579C20.0391 6.21071 19.5304 6 19 6H5C4.46957 6 3.96086 6.21071 3.58579 6.58579C3.21071 6.96086 3 7.46957 3 8V16C3 16.5304 3.21071 17.0391 3.58579 17.4142C3.96086 17.7893 4.46957 18 5 18H19C19.5304 18 20.0391 17.7893 20.4142 17.4142C20.7893 17.0391 21 16.5304 21 16Z" stroke="currentColor" stroke-width="2"/>
+                                                <path d="M9 10H15M9 14H12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                            </svg>
+                                        </div>
+                                        <div class="property-content">
+                                            <div class="property-label">Size</div>
+                                            <div class="property-value">@tableProperties.SizeInMB.ToString("F2") MB</div>
+                                        </div>
+                                    </div>
+                                    @if (tableProperties.CreatedDate.HasValue)
+                                    {
+                                        <div class="schema-property-card">
+                                            <div class="property-icon">
+                                                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                                    <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/>
+                                                    <path d="M12 6V12L16 14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                                </svg>
+                                            </div>
+                                            <div class="property-content">
+                                                <div class="property-label">Created Date</div>
+                                                <div class="property-value">@tableProperties.CreatedDate.Value.ToString("yyyy-MM-dd HH:mm:ss")</div>
+                                            </div>
+                                        </div>
+                                    }
+                                    @if (tableProperties.ModifiedDate.HasValue)
+                                    {
+                                        <div class="schema-property-card">
+                                            <div class="property-icon">
+                                                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                                    <path d="M11 4H4C3.46957 4 2.96086 4.21071 2.58579 4.58579C2.21071 4.96086 2 5.46957 2 6V20C2 20.5304 2.21071 21.0391 2.58579 21.4142C2.96086 21.7893 3.46957 22 4 22H18C18.5304 22 19.0391 21.7893 19.4142 21.4142C19.7893 21.0391 20 20.5304 20 20V13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                                    <path d="M18.5 2.5C18.8978 2.10218 19.4374 1.87868 20 1.87868C20.5626 1.87868 21.1022 2.10218 21.5 2.5C21.8978 2.89782 22.1213 3.43739 22.1213 4C22.1213 4.56261 21.8978 5.10218 21.5 5.5L12 15L8 16L9 12L18.5 2.5Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                                </svg>
+                                            </div>
+                                            <div class="property-content">
+                                                <div class="property-label">Modified Date</div>
+                                                <div class="property-value">@tableProperties.ModifiedDate.Value.ToString("yyyy-MM-dd HH:mm:ss")</div>
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+        }
+    }
+</div>
+
+@code {
+    private string selectedTableName = "";
+    private string activeTab = "columns";
+    private List<ColumnSchema>? columns;
+    private List<IndexInfo>? tableIndexes;
+    private List<ConstraintInfo>? tableConstraints;
+    private List<Relationship>? tableRelationships;
+    private TableProperties? tableProperties;
+    private Relationship? selectedRelationship = null;
+    private bool isRefreshing = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (DatabaseService.IsConnected && AppStateService.Tables == null)
+        {
+            try
+            {
+                AppStateService.IsLoading = true;
+                AppStateService.Tables = await DatabaseService.GetTablesAsync();
+            }
+            catch (Exception ex)
+            {
+                ToastService.ShowError($"Error loading tables: {ex.Message}", "Error");
+            }
+            finally
+            {
+                AppStateService.IsLoading = false;
+            }
+        }
+    }
+
+    private async Task LoadSchema()
+    {
+        if (string.IsNullOrEmpty(selectedTableName))
+        {
+            columns = null;
+            tableIndexes = null;
+            tableConstraints = null;
+            tableRelationships = null;
+            tableProperties = null;
+            return;
+        }
+
+        try
+        {
+            AppStateService.IsLoading = true;
+            activeTab = "columns";
+
+            columns = await SchemaService.GetTableSchemaAsync(selectedTableName);
+            tableIndexes = await SchemaService.GetTableIndexesAsync(selectedTableName);
+            tableConstraints = await SchemaService.GetTableConstraintsAsync(selectedTableName);
+            tableRelationships = await RelationshipService.GetRelationshipsAsync(selectedTableName);
+            tableProperties = await SchemaService.GetTablePropertiesAsync(selectedTableName);
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Error loading schema: {ex.Message}", "Error");
+            columns = null;
+            tableIndexes = null;
+            tableConstraints = null;
+            tableRelationships = null;
+            tableProperties = null;
+        }
+        finally
+        {
+            AppStateService.IsLoading = false;
+        }
+    }
+
+    private void SetActiveTab(string tab)
+    {
+        activeTab = tab;
+    }
+
+    private async Task ExportSchema()
+    {
+        if (string.IsNullOrEmpty(selectedTableName))
+            return;
+
+        try
+        {
+            AppStateService.IsLoading = true;
+            var ddl = await SchemaService.ExportTableSchemaAsync(selectedTableName);
+            await JSRuntime.InvokeVoidAsync("copyToClipboard", ddl);
+            ToastService.ShowSuccess("DDL script copied to clipboard!", "Exported");
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Error exporting schema: {ex.Message}", "Export Failed");
+        }
+        finally
+        {
+            AppStateService.IsLoading = false;
+        }
+    }
+
+    private void NavigateToConnection()
+    {
+        NavigationManager.NavigateTo("/connection");
+    }
+
+    private async Task RefreshSchema()
+    {
+        if (string.IsNullOrEmpty(selectedTableName))
+            return;
+
+        isRefreshing = true;
+        try
+        {
+            await LoadSchema();
+            ToastService.ShowSuccess("Schema refreshed successfully", "Refreshed");
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Error refreshing schema: {ex.Message}", "Error");
+        }
+        finally
+        {
+            isRefreshing = false;
+        }
+    }
+
+    private void ShowRelationshipDetails(Relationship rel)
+    {
+        selectedRelationship = rel;
+        StateHasChanged();
+    }
+
+    private void CloseRelationshipDetails()
+    {
+        selectedRelationship = null;
+        StateHasChanged();
+    }
+}
+
+<!-- Relationship Details Modal -->
+@if (selectedRelationship != null)
+{
+    <div class="relationship-modal-overlay" @onclick="CloseRelationshipDetails">
+        <div class="relationship-modal-card" @onclick:stopPropagation="true">
+            <div class="relationship-modal-header">
+                <div class="modal-header-content">
+                    <div class="modal-header-icon">
+                        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M13 2L3 14H12L11 22L21 10H12L13 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <h3>Relationship Details</h3>
+                        <p class="modal-subtitle">Foreign Key Connection</p>
+                    </div>
+                </div>
+                <button class="relationship-modal-close" @onclick="CloseRelationshipDetails">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M18 6L6 18M6 6L18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                    </svg>
+                </button>
+            </div>
+            <div class="relationship-modal-body">
+                <div class="relationship-flow-container">
+                    <!-- Parent Section -->
+                    <div class="relationship-node-modal relationship-parent-node">
+                        <div class="node-modal-badge">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2" fill="none"/>
+                                <line x1="3" y1="9" x2="21" y2="9" stroke="currentColor" stroke-width="2"/>
+                                <line x1="9" y1="3" x2="9" y2="21" stroke="currentColor" stroke-width="2"/>
+                            </svg>
+                            <span>Parent</span>
+                        </div>
+                        <div class="node-modal-content">
+                            <div class="node-modal-field">
+                                <div class="field-label">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                        <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2" fill="none"/>
+                                    </svg>
+                                    Table
+                                </div>
+                                <div class="field-value">@selectedRelationship.ParentTable</div>
+                            </div>
+                            <div class="node-modal-field">
+                                <div class="field-label">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                        <path d="M12 2L2 7L12 12L22 7L12 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                        <path d="M2 17L12 22L22 17" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                        <path d="M2 12L12 17L22 12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                    </svg>
+                                    Column
+                                </div>
+                                <div class="field-value">@selectedRelationship.ParentColumn</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Connector -->
+                    <div class="relationship-connector-modal">
+                        <div class="connector-line-modal"></div>
+                        <div class="connector-arrow-modal">
+                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <path d="M5 12H19M19 12L12 5M19 12L12 19" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                        </div>
+                    </div>
+
+                    <!-- Child Section -->
+                    <div class="relationship-node-modal relationship-child-node">
+                        <div class="node-modal-badge">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2" fill="none"/>
+                                <line x1="3" y1="9" x2="21" y2="9" stroke="currentColor" stroke-width="2"/>
+                                <line x1="9" y1="3" x2="9" y2="21" stroke="currentColor" stroke-width="2"/>
+                            </svg>
+                            <span>Child</span>
+                        </div>
+                        <div class="node-modal-content">
+                            <div class="node-modal-field">
+                                <div class="field-label">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                        <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2" fill="none"/>
+                                    </svg>
+                                    Table
+                                </div>
+                                <div class="field-value">@selectedRelationship.ChildTable</div>
+                            </div>
+                            <div class="node-modal-field">
+                                <div class="field-label">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                        <path d="M12 2L2 7L12 12L22 7L12 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                        <path d="M2 17L12 22L22 17" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                        <path d="M2 12L12 17L22 12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                    </svg>
+                                    Column
+                                </div>
+                                <div class="field-value">@selectedRelationship.ChildColumn</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                @if (!string.IsNullOrEmpty(selectedRelationship.ConstraintName))
+                {
+                    <div class="relationship-constraint-section">
+                        <div class="constraint-header">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <path d="M12 2L2 7L12 12L22 7L12 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path d="M2 17L12 22L22 17" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path d="M2 12L12 17L22 12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                            <span>Constraint Name</span>
+                        </div>
+                        <div class="constraint-value">@selectedRelationship.ConstraintName</div>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+}
+

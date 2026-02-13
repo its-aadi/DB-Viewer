@@ -1,0 +1,338 @@
+@page "/advanced-search"
+@using DatabaseViewer.Services
+@inject DatabaseService DatabaseService
+@inject ToastService ToastService
+@inject AppStateService AppStateService
+@inject NavigationManager NavigationManager
+@inject PerformanceService PerformanceService
+
+<PageTitle>Advanced Search</PageTitle>
+
+<div class="advanced-search-container">
+    <div class="search-header">
+        <div class="page-title-row">
+            <div class="page-title">
+                <h2>Advanced Search</h2>
+                <p class="search-subtitle">Search across multiple columns with AND/OR logic</p>
+            </div>
+            <div class="page-status">
+                @if (DatabaseService.IsConnected)
+                {
+                    <span class="connection-badge connected">
+                        <span class="badge-dot"></span>
+                        Connected
+                    </span>
+                }
+                else
+                {
+                    <span class="connection-badge disconnected">
+                        <span class="badge-dot"></span>
+                        Not Connected
+                    </span>
+                }
+            </div>
+        </div>
+    </div>
+
+    @if (!DatabaseService.IsConnected)
+    {
+        <div class="no-connection-message">
+            <div class="no-connection-icon">
+                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M13 2L3 14H12L11 22L21 10H12L13 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+            </div>
+            <h2>Database Not Connected</h2>
+            <p>Please connect to a database to use Advanced Search.</p>
+            <button class="btn btn-primary" @onclick="NavigateToConnection">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M13 2L3 14H12L11 22L21 10H12L13 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                Go to Connection
+            </button>
+        </div>
+    }
+    else
+    {
+        <div class="search-content">
+            <div class="search-info">
+                <p>Select a table and add search criteria. You can combine multiple search conditions with AND or OR logic.</p>
+            </div>
+
+            <div class="search-form">
+                <div class="form-group">
+                    <label class="form-label">Select Table</label>
+                    <select class="form-select" @bind="selectedTable" @bind:after="LoadTableColumns">
+                        <option value="">-- Select Table --</option>
+                        @if (tables != null)
+                        {
+                            @foreach (var table in tables)
+                            {
+                                <option value="@table">@table</option>
+                            }
+                        }
+                    </select>
+                </div>
+
+                @if (!string.IsNullOrEmpty(selectedTable) && columns != null)
+                {
+                    <div class="search-criteria">
+                        <h3>Search Criteria</h3>
+                        <div class="logic-selector">
+                            <label class="form-label">Logic Operator:</label>
+                            <select class="form-select logic-operator-select" @bind="logicOperator">
+                                <option value="AND">AND (all conditions must match)</option>
+                                <option value="OR">OR (any condition can match)</option>
+                            </select>
+                        </div>
+
+                        @foreach (var criterion in searchCriteria)
+                        {
+                            <div class="criterion-row">
+                                <select class="form-select criterion-column" @bind="criterion.Column">
+                                    <option value="">-- Select Column --</option>
+                                    @foreach (var column in columns)
+                                    {
+                                        <option value="@column">@column</option>
+                                    }
+                                </select>
+                                <select class="form-select criterion-operator" @bind="criterion.Operator">
+                                    <option value="=">Equals</option>
+                                    <option value="LIKE">Contains</option>
+                                    <option value=">">Greater Than</option>
+                                    <option value="<">Less Than</option>
+                                    <option value=">=">Greater or Equal</option>
+                                    <option value="<=">Less or Equal</option>
+                                </select>
+                                <input type="text" class="form-control criterion-value" @bind="criterion.Value" placeholder="Value" />
+                                <button type="button" class="btn btn-danger btn-remove-criterion" @onclick="() => RemoveCriterion(criterion)">
+                                    Remove
+                                </button>
+                            </div>
+                        }
+
+                        <div class="criterion-actions">
+                            <button class="btn btn-secondary" @onclick="AddCriterion">
+                                Add Condition
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="search-actions">
+                        <button class="btn btn-primary" @onclick="ExecuteSearch" disabled="@(searchCriteria.Count == 0 || isSearching)">
+                            Search
+                        </button>
+                        <button class="btn btn-secondary" @onclick="ClearSearch">
+                            Clear
+                        </button>
+                        @if (!string.IsNullOrEmpty(selectedTable) && searchCriteria.Count > 0)
+                        {
+                            <a href="/tabledata/@Uri.EscapeDataString(selectedTable)" class="btn btn-outline-primary">
+                                View Table Data
+                            </a>
+                        }
+                    </div>
+                }
+            </div>
+
+            @if (searchResults != null)
+            {
+                <div class="search-results">
+                    <h3>Search Results (@searchResults.Rows.Count rows)</h3>
+                    <div class="table-wrapper">
+                        <div class="table-responsive">
+                            <table class="modern-grid-table">
+                                <thead>
+                                    <tr>
+                                        @foreach (System.Data.DataColumn column in searchResults.Columns)
+                                        {
+                                            <th>@column.ColumnName</th>
+                                        }
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @if (searchResults.Rows.Count == 0)
+                                    {
+                                        <tr>
+                                            <td colspan="@searchResults.Columns.Count" class="text-center">No results found</td>
+                                        </tr>
+                                    }
+                                    else
+                                    {
+                                        @foreach (System.Data.DataRow row in searchResults.Rows)
+                                        {
+                                            <tr>
+                                                @foreach (System.Data.DataColumn column in searchResults.Columns)
+                                                {
+                                                    <td>@(row[column]?.ToString() ?? "")</td>
+                                                }
+                                            </tr>
+                                        }
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private List<string>? tables;
+    private string selectedTable = "";
+    private List<string>? columns;
+    private List<SearchCriterion> searchCriteria = new List<SearchCriterion>();
+    private string logicOperator = "AND";
+    private System.Data.DataTable? searchResults;
+    private bool isSearching = false;
+
+    private class SearchCriterion
+    {
+        public string Column { get; set; } = "";
+        public string Operator { get; set; } = "=";
+        public string Value { get; set; } = "";
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (DatabaseService.IsConnected)
+        {
+            await LoadTables();
+        }
+    }
+
+    private async Task LoadTables()
+    {
+        try
+        {
+            AppStateService.IsLoading = true;
+            tables = await DatabaseService.GetTablesAsync();
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Error loading tables: {ex.Message}", "Error");
+        }
+        finally
+        {
+            AppStateService.IsLoading = false;
+        }
+    }
+
+    private async Task LoadTableColumns()
+    {
+        if (string.IsNullOrEmpty(selectedTable))
+        {
+            columns = null;
+            searchCriteria.Clear();
+            searchResults = null;
+            return;
+        }
+
+        try
+        {
+            AppStateService.IsLoading = true;
+            columns = await DatabaseService.GetTableColumnsAsync(selectedTable);
+            searchCriteria.Clear();
+            searchResults = null;
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Error loading columns: {ex.Message}", "Error");
+        }
+        finally
+        {
+            AppStateService.IsLoading = false;
+        }
+    }
+
+    private void AddCriterion()
+    {
+        searchCriteria.Add(new SearchCriterion());
+    }
+
+    private void RemoveCriterion(SearchCriterion criterion)
+    {
+        searchCriteria.Remove(criterion);
+    }
+
+    private async Task ExecuteSearch()
+    {
+        if (string.IsNullOrEmpty(selectedTable) || searchCriteria.Count == 0)
+        {
+            ToastService.ShowWarning("Please add at least one search criterion", "No Criteria");
+            return;
+        }
+
+        var validCriteria = searchCriteria.Where(c => !string.IsNullOrEmpty(c.Column) && !string.IsNullOrEmpty(c.Value)).ToList();
+        if (validCriteria.Count == 0)
+        {
+            ToastService.ShowWarning("Please fill in all criterion fields", "Incomplete Criteria");
+            return;
+        }
+
+        isSearching = true;
+        searchResults = null;
+
+        try
+        {
+            AppStateService.IsLoading = true;
+            
+            // Build WHERE clause
+            var whereConditions = new List<string>();
+            var isPostgreSQL = DatabaseService.DatabaseType == Services.DatabaseType.PostgreSQL;
+            
+            foreach (var criterion in validCriteria)
+            {
+                var columnName = isPostgreSQL ? $"\"{criterion.Column}\"" : $"[{criterion.Column}]";
+                var op = criterion.Operator;
+                var escapedValue = criterion.Value.Replace("'", "''");
+                
+                if (op == "LIKE")
+                {
+                    whereConditions.Add($"{columnName} LIKE '%{escapedValue}%'");
+                }
+                else
+                {
+                    whereConditions.Add($"{columnName} {op} '{escapedValue}'");
+                }
+            }
+
+            var whereClause = string.Join($" {logicOperator} ", whereConditions);
+            var tableName = isPostgreSQL ? $"\"{selectedTable}\"" : $"[{selectedTable}]";
+            var query = $"SELECT * FROM {tableName} WHERE {whereClause}";
+            
+            var startTime = DateTime.Now;
+            searchResults = await DatabaseService.ExecuteQueryAsync(query);
+            var endTime = DateTime.Now;
+            var duration = (endTime - startTime).TotalMilliseconds;
+
+            // Record query performance
+            PerformanceService.RecordQuery(query, duration);
+
+            ToastService.ShowSuccess($"Found {searchResults.Rows.Count} result(s)", "Search Complete");
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Search failed: {ex.Message}", "Error");
+        }
+        finally
+        {
+            isSearching = false;
+            AppStateService.IsLoading = false;
+        }
+    }
+
+    private void ClearSearch()
+    {
+        searchCriteria.Clear();
+        searchResults = null;
+    }
+
+    private void NavigateToConnection()
+    {
+        NavigationManager.NavigateTo("/connection");
+    }
+}
+

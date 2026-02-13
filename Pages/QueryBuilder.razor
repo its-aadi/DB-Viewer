@@ -1,0 +1,813 @@
+@page "/query-builder"
+@using DatabaseViewer.Services
+@using Microsoft.JSInterop
+@inject DatabaseService DatabaseService
+@inject ToastService ToastService
+@inject AppStateService AppStateService
+@inject PerformanceService PerformanceService
+@inject NavigationManager NavigationManager
+@inject IJSRuntime JSRuntime
+
+<PageTitle>Query Builder</PageTitle>
+
+<div class="qb-container">
+    <div class="qb-header">
+        <div class="qb-title-row">
+            <div class="qb-title">
+                <h2>Query Builder</h2>
+                <p class="qb-subtitle">Build SQL queries with multiple tables and joins</p>
+            </div>
+        </div>
+    </div>
+
+    @if (!DatabaseService.IsConnected)
+    {
+        <div class="qb-no-connection">
+            <div class="qb-no-connection-icon">
+                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M13 2L3 14H12L11 22L21 10H12L13 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+            </div>
+            <h2>Database Not Connected</h2>
+            <p>Please connect to a database to use the Query Builder.</p>
+            <button class="qb-btn qb-btn-primary" @onclick="NavigateToConnection">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M13 2L3 14H12L11 22L21 10H12L13 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                Go to Connection
+            </button>
+        </div>
+    }
+    else
+    {
+        <div class="qb-content">
+            <div class="qb-info">
+                <p>Add tables, select columns, and configure joins to build complex SQL queries.</p>
+            </div>
+
+            <div class="qb-main-grid">
+                <!-- Left Panel: Tables and Columns -->
+                <div class="qb-left-panel">
+                    <div class="qb-section">
+                        <div class="qb-section-header">
+                            <h3>Tables</h3>
+                            <button class="qb-btn qb-btn-sm qb-btn-primary" @onclick="AddTable" disabled="@(tables == null || tables.Count == 0)">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                    <path d="M12 5V19M5 12H19" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                </svg>
+                                Add Table
+                            </button>
+                        </div>
+
+                        @if (selectedTables.Count == 0)
+                        {
+                            <div class="qb-empty-state">
+                                <p>No tables added. Click "Add Table" to start building your query.</p>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="qb-tables-list">
+                                @foreach (var tableInfo in selectedTables)
+                                {
+                                    <div class="qb-table-card">
+                                        <div class="qb-table-card-header">
+                                            <div class="qb-table-select-wrapper">
+                                                <select class="qb-select" @bind="tableInfo.TableName" @bind:after="@(() => LoadTableColumnsForTable(tableInfo))">
+                                                    <option value="">-- Select Table --</option>
+                                                    @if (tables != null)
+                                                    {
+                                                        @foreach (var table in tables)
+                                                        {
+                                                            <option value="@table">@table</option>
+                                                        }
+                                                    }
+                                                </select>
+                                            </div>
+                                            <button class="qb-btn-icon" @onclick="@(() => RemoveTable(tableInfo))" title="Remove table">
+                                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                                    <path d="M18 6L6 18M6 6L18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                                </svg>
+                                            </button>
+                                        </div>
+
+                                        @if (!string.IsNullOrEmpty(tableInfo.TableName) && tableInfo.Columns != null && tableInfo.Columns.Count > 0)
+                                        {
+                                            <div class="qb-columns-section">
+                                                <div class="qb-columns-header">
+                                                    <label class="qb-label">Columns</label>
+                                                    <div class="qb-columns-actions">
+                                                        <button type="button" class="qb-btn qb-btn-xs qb-btn-secondary" @onclick="@(() => SelectAllColumnsForTable(tableInfo))">
+                                                            All
+                                                        </button>
+                                                        <button type="button" class="qb-btn qb-btn-xs qb-btn-secondary" @onclick="@(() => ClearColumnsForTable(tableInfo))">
+                                                            Clear
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                                <div class="qb-columns-list">
+                                                    @foreach (var column in tableInfo.Columns)
+                                                    {
+                                                        <label class="qb-column-check">
+                                                            <input type="checkbox" 
+                                                                   checked="@tableInfo.SelectedColumns.Contains(column)"
+                                                                   @onchange="@((e) => ToggleColumnForTable(tableInfo, column, e.Value is bool isChecked && isChecked))" />
+                                                            <span class="qb-column-name">@column</span>
+                                                        </label>
+                                                    }
+                                                </div>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+
+                <!-- Right Panel: Joins and SQL -->
+                <div class="qb-right-panel">
+                    <!-- Joins Section -->
+                    <div class="qb-section">
+                        <div class="qb-section-header">
+                            <h3>Joins</h3>
+                            <button class="qb-btn qb-btn-sm qb-btn-primary" @onclick="AddJoin" disabled="@(selectedTables.Count < 2)">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                    <path d="M12 5V19M5 12H19" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                </svg>
+                                Add Join
+                            </button>
+                        </div>
+
+                        @if (joins.Count == 0)
+                        {
+                            <div class="qb-empty-state">
+                                <p>No joins configured. Add at least 2 tables and click "Add Join" to create relationships.</p>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="qb-joins-list">
+                                @for (int i = 0; i < joins.Count; i++)
+                                {
+                                    var join = joins[i];
+                                    var joinIndex = i;
+                                    <div class="qb-join-card">
+                                        <div class="qb-join-header">
+                                            <select class="qb-select qb-join-type" @bind="join.JoinType" @bind:after="UpdateGeneratedSql">
+                                                <option value="INNER">INNER JOIN</option>
+                                                <option value="LEFT">LEFT JOIN</option>
+                                                <option value="RIGHT">RIGHT JOIN</option>
+                                                <option value="FULL">FULL OUTER JOIN</option>
+                                            </select>
+                                            <button class="qb-btn-icon" @onclick="@(() => RemoveJoin(joinIndex))" title="Remove join">
+                                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                                    <path d="M18 6L6 18M6 6L18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                                </svg>
+                                            </button>
+                                        </div>
+                                        <div class="qb-join-body">
+                                            <div class="qb-join-row">
+                                                <div class="qb-join-field">
+                                                    <label class="qb-label">Left Table</label>
+                                                    <select class="qb-select" @bind="join.LeftTable" @bind:after="@(() => UpdateJoinColumns(join))">
+                                                        <option value="">-- Select --</option>
+                                                        @foreach (var tableInfo in selectedTables.Where(t => !string.IsNullOrEmpty(t.TableName)))
+                                                        {
+                                                            <option value="@tableInfo.TableName">@tableInfo.TableName</option>
+                                                        }
+                                                    </select>
+                                                </div>
+                                                <div class="qb-join-field">
+                                                    <label class="qb-label">Left Column</label>
+                                                    <select class="qb-select" @bind="join.LeftColumn" @bind:after="UpdateGeneratedSql" disabled="@(string.IsNullOrEmpty(join.LeftTable))">
+                                                        <option value="">-- Select --</option>
+                                                        @if (!string.IsNullOrEmpty(join.LeftTable))
+                                                        {
+                                                            var leftTableInfo = selectedTables.FirstOrDefault(t => t.TableName == join.LeftTable);
+                                                            @if (leftTableInfo?.Columns != null)
+                                                            {
+                                                                @foreach (var col in leftTableInfo.Columns)
+                                                                {
+                                                                    <option value="@col">@col</option>
+                                                                }
+                                                            }
+                                                        }
+                                                    </select>
+                                                </div>
+                                            </div>
+                                            <div class="qb-join-operator">=</div>
+                                            <div class="qb-join-row">
+                                                <div class="qb-join-field">
+                                                    <label class="qb-label">Right Table</label>
+                                                    <select class="qb-select" @bind="join.RightTable" @bind:after="@(() => UpdateJoinColumns(join))">
+                                                        <option value="">-- Select --</option>
+                                                        @foreach (var tableInfo in selectedTables.Where(t => !string.IsNullOrEmpty(t.TableName) && t.TableName != join.LeftTable))
+                                                        {
+                                                            <option value="@tableInfo.TableName">@tableInfo.TableName</option>
+                                                        }
+                                                    </select>
+                                                </div>
+                                                <div class="qb-join-field">
+                                                    <label class="qb-label">Right Column</label>
+                                                    <select class="qb-select" @bind="join.RightColumn" @bind:after="UpdateGeneratedSql" disabled="@(string.IsNullOrEmpty(join.RightTable))">
+                                                        <option value="">-- Select --</option>
+                                                        @if (!string.IsNullOrEmpty(join.RightTable))
+                                                        {
+                                                            var rightTableInfo = selectedTables.FirstOrDefault(t => t.TableName == join.RightTable);
+                                                            @if (rightTableInfo?.Columns != null)
+                                                            {
+                                                                @foreach (var col in rightTableInfo.Columns)
+                                                                {
+                                                                    <option value="@col">@col</option>
+                                                                }
+                                                            }
+                                                        }
+                                                    </select>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+
+                    <!-- WHERE Conditions Section -->
+                    <div class="qb-section">
+                        <div class="qb-section-header">
+                            <h3>WHERE Conditions</h3>
+                            <button class="qb-btn qb-btn-sm qb-btn-primary" @onclick="AddWhereCondition" disabled="@(selectedTables.Count == 0)">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                    <path d="M12 5V19M5 12H19" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                </svg>
+                                Add Condition
+                            </button>
+                        </div>
+
+                        @if (whereConditions.Count == 0)
+                        {
+                            <div class="qb-empty-state">
+                                <p>No WHERE conditions. Click "Add Condition" to filter results.</p>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="qb-where-list">
+                                @for (int i = 0; i < whereConditions.Count; i++)
+                                {
+                                    var condition = whereConditions[i];
+                                    var conditionIndex = i;
+                                    <div class="qb-where-card">
+                                        <div class="qb-where-header">
+                                            @if (i > 0)
+                                            {
+                                                <select class="qb-select qb-where-logical" @bind="condition.LogicalOperator" @bind:after="UpdateGeneratedSql">
+                                                    <option value="AND">AND</option>
+                                                    <option value="OR">OR</option>
+                                                </select>
+                                            }
+                                            else
+                                            {
+                                                <span class="qb-where-logical-placeholder">WHERE</span>
+                                            }
+                                            <button class="qb-btn-icon" @onclick="@(() => RemoveWhereCondition(conditionIndex))" title="Remove condition">
+                                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                                    <path d="M18 6L6 18M6 6L18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                                </svg>
+                                            </button>
+                                        </div>
+                                        <div class="qb-where-body">
+                                            <div class="qb-where-row">
+                                                <div class="qb-where-field">
+                                                    <label class="qb-label">Table</label>
+                                                    <select class="qb-select" @bind="condition.TableName" @bind:after="@(() => UpdateWhereColumns(condition))">
+                                                        <option value="">-- Select --</option>
+                                                        @foreach (var tableInfo in selectedTables.Where(t => !string.IsNullOrEmpty(t.TableName)))
+                                                        {
+                                                            <option value="@tableInfo.TableName">@tableInfo.TableName</option>
+                                                        }
+                                                    </select>
+                                                </div>
+                                                <div class="qb-where-field">
+                                                    <label class="qb-label">Column</label>
+                                                    <select class="qb-select" @bind="condition.ColumnName" @bind:after="UpdateGeneratedSql" disabled="@(string.IsNullOrEmpty(condition.TableName))">
+                                                        <option value="">-- Select --</option>
+                                                        @if (!string.IsNullOrEmpty(condition.TableName))
+                                                        {
+                                                            var tableInfo = selectedTables.FirstOrDefault(t => t.TableName == condition.TableName);
+                                                            @if (tableInfo?.Columns != null)
+                                                            {
+                                                                @foreach (var col in tableInfo.Columns)
+                                                                {
+                                                                    <option value="@col">@col</option>
+                                                                }
+                                                            }
+                                                        }
+                                                    </select>
+                                                </div>
+                                                <div class="qb-where-field">
+                                                    <label class="qb-label">Operator</label>
+                                                    <select class="qb-select" @bind="condition.Operator" @bind:after="UpdateGeneratedSql">
+                                                        <option value="=">=</option>
+                                                        <option value="!=">!=</option>
+                                                        <option value="&lt;&gt;">&lt;&gt;</option>
+                                                        <option value="&gt;">&gt;</option>
+                                                        <option value="&gt;=">&gt;=</option>
+                                                        <option value="&lt;">&lt;</option>
+                                                        <option value="&lt;=">&lt;=</option>
+                                                        <option value="LIKE">LIKE</option>
+                                                        <option value="NOT LIKE">NOT LIKE</option>
+                                                        <option value="IN">IN</option>
+                                                        <option value="NOT IN">NOT IN</option>
+                                                        <option value="IS NULL">IS NULL</option>
+                                                        <option value="IS NOT NULL">IS NOT NULL</option>
+                                                    </select>
+                                                </div>
+                                                <div class="qb-where-field">
+                                                    <label class="qb-label">Value</label>
+                                                    <input type="text" class="qb-input" @bind="condition.Value" @bind:event="oninput" @bind:after="UpdateGeneratedSql" 
+                                                           disabled="@(condition.Operator == "IS NULL" || condition.Operator == "IS NOT NULL")" 
+                                                           placeholder="@(condition.Operator == "IS NULL" || condition.Operator == "IS NOT NULL" ? "N/A" : "Enter value")" />
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+
+                    <!-- SQL Preview Section -->
+                    <div class="qb-section">
+                        <div class="qb-section-header">
+                            <h3>Generated SQL</h3>
+                        </div>
+                        <textarea class="qb-sql-textarea" readonly rows="10">@generatedSql</textarea>
+                        <div class="qb-sql-actions">
+                            <button class="qb-btn qb-btn-primary" @onclick="ExecuteQuery" disabled="@(isExecuting || string.IsNullOrEmpty(generatedSql) || !HasSelectedColumns())">
+                                @if (isExecuting)
+                                {
+                                    <span>Executing...</span>
+                                }
+                                else
+                                {
+                                    <span>Execute Query</span>
+                                }
+                            </button>
+                            <button class="qb-btn qb-btn-secondary" @onclick="CopySql" disabled="@(string.IsNullOrEmpty(generatedSql))">
+                                Copy SQL
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Results Section -->
+            @if (queryResult != null)
+            {
+                <div class="qb-results-section">
+                    <div class="qb-results-header">
+                        <h3>Query Results</h3>
+                        <span class="qb-results-count">@queryResult.Rows.Count row(s)</span>
+                    </div>
+                    <div class="qb-table-wrapper">
+                        <div class="qb-table-responsive">
+                            <table class="qb-results-table">
+                                <thead>
+                                    <tr>
+                                        @foreach (System.Data.DataColumn col in queryResult.Columns)
+                                        {
+                                            <th>@col.ColumnName</th>
+                                        }
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @if (queryResult.Rows.Count == 0)
+                                    {
+                                        <tr>
+                                            <td colspan="@queryResult.Columns.Count" class="qb-text-center">No results found</td>
+                                        </tr>
+                                    }
+                                    else
+                                    {
+                                        @for (int i = 0; i < Math.Min(queryResult.Rows.Count, 100); i++)
+                                        {
+                                            var row = queryResult.Rows[i];
+                                            <tr>
+                                                @foreach (System.Data.DataColumn col in queryResult.Columns)
+                                                {
+                                                    <td>@(row[col.ColumnName]?.ToString() ?? "")</td>
+                                                }
+                                            </tr>
+                                        }
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private List<string>? tables;
+    private List<TableInfo> selectedTables = new List<TableInfo>();
+    private List<JoinInfo> joins = new List<JoinInfo>();
+    private List<WhereCondition> whereConditions = new List<WhereCondition>();
+    private string generatedSql = "";
+    private System.Data.DataTable? queryResult;
+    private bool isExecuting = false;
+
+    public class TableInfo
+    {
+        public string TableName { get; set; } = "";
+        public List<string>? Columns { get; set; }
+        public HashSet<string> SelectedColumns { get; set; } = new HashSet<string>();
+    }
+
+    public class JoinInfo
+    {
+        public string JoinType { get; set; } = "INNER";
+        public string LeftTable { get; set; } = "";
+        public string LeftColumn { get; set; } = "";
+        public string RightTable { get; set; } = "";
+        public string RightColumn { get; set; } = "";
+    }
+
+    public class WhereCondition
+    {
+        public string LogicalOperator { get; set; } = "AND";
+        public string TableName { get; set; } = "";
+        public string ColumnName { get; set; } = "";
+        public string Operator { get; set; } = "=";
+        public string Value { get; set; } = "";
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (DatabaseService.IsConnected)
+        {
+            await LoadTables();
+        }
+    }
+
+    private async Task LoadTables()
+    {
+        try
+        {
+            AppStateService.IsLoading = true;
+            tables = await DatabaseService.GetTablesAsync();
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Error loading tables: {ex.Message}", "Error");
+        }
+        finally
+        {
+            AppStateService.IsLoading = false;
+        }
+    }
+
+    private void AddTable()
+    {
+        selectedTables.Add(new TableInfo());
+        UpdateGeneratedSql();
+    }
+
+    private void RemoveTable(TableInfo tableInfo)
+    {
+        // Remove joins that reference this table
+        joins.RemoveAll(j => j.LeftTable == tableInfo.TableName || j.RightTable == tableInfo.TableName);
+        selectedTables.Remove(tableInfo);
+        UpdateGeneratedSql();
+    }
+
+    private async Task LoadTableColumnsForTable(TableInfo tableInfo)
+    {
+        if (string.IsNullOrEmpty(tableInfo.TableName))
+        {
+            tableInfo.Columns = null;
+            tableInfo.SelectedColumns.Clear();
+            UpdateGeneratedSql();
+            return;
+        }
+
+        try
+        {
+            AppStateService.IsLoading = true;
+            tableInfo.Columns = await DatabaseService.GetTableColumnsAsync(tableInfo.TableName);
+            tableInfo.SelectedColumns.Clear();
+            UpdateGeneratedSql();
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Error loading columns: {ex.Message}", "Error");
+        }
+        finally
+        {
+            AppStateService.IsLoading = false;
+        }
+    }
+
+    private void ToggleColumnForTable(TableInfo tableInfo, string column, bool isSelected)
+    {
+        if (isSelected)
+            tableInfo.SelectedColumns.Add(column);
+        else
+            tableInfo.SelectedColumns.Remove(column);
+        
+        UpdateGeneratedSql();
+    }
+
+    private void SelectAllColumnsForTable(TableInfo tableInfo)
+    {
+        if (tableInfo.Columns == null || tableInfo.Columns.Count == 0)
+            return;
+
+        tableInfo.SelectedColumns = new HashSet<string>(tableInfo.Columns);
+        UpdateGeneratedSql();
+    }
+
+    private void ClearColumnsForTable(TableInfo tableInfo)
+    {
+        tableInfo.SelectedColumns.Clear();
+        UpdateGeneratedSql();
+    }
+
+    private void AddJoin()
+    {
+        joins.Add(new JoinInfo());
+    }
+
+    private void RemoveJoin(int index)
+    {
+        if (index >= 0 && index < joins.Count)
+        {
+            joins.RemoveAt(index);
+            UpdateGeneratedSql();
+        }
+    }
+
+    private void UpdateJoinColumns(JoinInfo join)
+    {
+        // Clear column selections when table changes
+        join.LeftColumn = "";
+        join.RightColumn = "";
+        // Trigger state update to refresh column dropdowns
+        StateHasChanged();
+        UpdateGeneratedSql();
+    }
+
+    private void AddWhereCondition()
+    {
+        whereConditions.Add(new WhereCondition());
+    }
+
+    private void RemoveWhereCondition(int index)
+    {
+        if (index >= 0 && index < whereConditions.Count)
+        {
+            whereConditions.RemoveAt(index);
+            UpdateGeneratedSql();
+        }
+    }
+
+    private void UpdateWhereColumns(WhereCondition condition)
+    {
+        // Clear column selection when table changes
+        condition.ColumnName = "";
+        // Trigger state update to refresh column dropdowns
+        StateHasChanged();
+        UpdateGeneratedSql();
+    }
+
+    private bool HasSelectedColumns()
+    {
+        return selectedTables.Any(t => !string.IsNullOrEmpty(t.TableName) && t.SelectedColumns.Count > 0);
+    }
+
+    private void UpdateGeneratedSql()
+    {
+        var tablesWithColumns = selectedTables
+            .Where(t => !string.IsNullOrEmpty(t.TableName) && t.SelectedColumns.Count > 0)
+            .ToList();
+
+        if (tablesWithColumns.Count == 0)
+        {
+            generatedSql = "";
+            return;
+        }
+
+        var isPostgreSQL = DatabaseService.DatabaseType == DatabaseType.PostgreSQL;
+        var sanitize = new Func<string, string>(name => isPostgreSQL ? $"\"{name}\"" : $"[{name}]");
+
+        // Build SELECT clause
+        var selectParts = new List<string>();
+        foreach (var tableInfo in tablesWithColumns)
+        {
+            var tableAlias = GetTableAlias(tableInfo.TableName);
+            foreach (var column in tableInfo.SelectedColumns)
+            {
+                // Use alias for column name to avoid conflicts
+                var columnAlias = $"{tableInfo.TableName}_{column}";
+                selectParts.Add($"{tableAlias}.{sanitize(column)} AS {sanitize(columnAlias)}");
+            }
+        }
+
+        if (selectParts.Count == 0)
+        {
+            generatedSql = "";
+            return;
+        }
+
+        var selectClause = "SELECT " + string.Join(", ", selectParts);
+
+        // Build FROM clause with first table
+        var firstTable = tablesWithColumns[0];
+        var firstTableAlias = GetTableAlias(firstTable.TableName);
+        var fromClause = $"FROM {sanitize(firstTable.TableName)} AS {firstTableAlias}";
+
+        // Build JOIN clauses
+        var joinClauses = new List<string>();
+        var validJoins = joins.Where(j => 
+            !string.IsNullOrEmpty(j.LeftTable) && 
+            !string.IsNullOrEmpty(j.LeftColumn) &&
+            !string.IsNullOrEmpty(j.RightTable) && 
+            !string.IsNullOrEmpty(j.RightColumn) &&
+            tablesWithColumns.Any(t => t.TableName == j.LeftTable || t.TableName == j.RightTable)
+        ).ToList();
+
+        foreach (var join in validJoins)
+        {
+            var rightTableAlias = GetTableAlias(join.RightTable);
+            var leftTableAlias = GetTableAlias(join.LeftTable);
+            var joinTypeText = join.JoinType switch
+            {
+                "INNER" => "INNER JOIN",
+                "LEFT" => "LEFT JOIN",
+                "RIGHT" => "RIGHT JOIN",
+                "FULL" => "FULL OUTER JOIN",
+                _ => "INNER JOIN"
+            };
+            var joinClause = $"{joinTypeText} {sanitize(join.RightTable)} AS {rightTableAlias} ON {leftTableAlias}.{sanitize(join.LeftColumn)} = {rightTableAlias}.{sanitize(join.RightColumn)}";
+            joinClauses.Add(joinClause);
+        }
+
+        generatedSql = selectClause + "\n" + fromClause;
+        if (joinClauses.Count > 0)
+        {
+            generatedSql += "\n" + string.Join("\n", joinClauses);
+        }
+
+        // Build WHERE clause
+        var validWhereConditions = whereConditions.Where(w => 
+            !string.IsNullOrEmpty(w.TableName) && 
+            !string.IsNullOrEmpty(w.ColumnName) &&
+            (w.Operator == "IS NULL" || w.Operator == "IS NOT NULL" || !string.IsNullOrEmpty(w.Value))
+        ).ToList();
+
+        if (validWhereConditions.Count > 0)
+        {
+            var whereParts = new List<string>();
+            foreach (var condition in validWhereConditions)
+            {
+                var tableAlias = GetTableAlias(condition.TableName);
+                var columnRef = $"{tableAlias}.{sanitize(condition.ColumnName)}";
+                var wherePart = "";
+
+                if (condition.Operator == "IS NULL" || condition.Operator == "IS NOT NULL")
+                {
+                    wherePart = $"{columnRef} {condition.Operator}";
+                }
+                else if (condition.Operator == "IN" || condition.Operator == "NOT IN")
+                {
+                    // For IN clauses, expect comma-separated values
+                    var values = condition.Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    var sanitizedValues = values.Select(v => 
+                    {
+                        // Try to parse as number, otherwise treat as string
+                        if (double.TryParse(v, out _))
+                            return v;
+                        var escaped = v.Replace("'", "''");
+                        return $"'{escaped}'";
+                    });
+                    wherePart = $"{columnRef} {condition.Operator} ({string.Join(", ", sanitizedValues)})";
+                }
+                else
+                {
+                    // For other operators, determine if value should be quoted
+                    var value = condition.Value;
+                    if (double.TryParse(value, out _))
+                    {
+                        // Numeric value, no quotes
+                        wherePart = $"{columnRef} {condition.Operator} {value}";
+                    }
+                    else
+                    {
+                        // String value, add quotes and escape single quotes
+                        var escapedValue = value.Replace("'", "''");
+                        wherePart = $"{columnRef} {condition.Operator} '{escapedValue}'";
+                    }
+                }
+
+                if (whereParts.Count > 0)
+                {
+                    wherePart = $"{condition.LogicalOperator} {wherePart}";
+                }
+
+                whereParts.Add(wherePart);
+            }
+
+            if (whereParts.Count > 0)
+            {
+                generatedSql += "\nWHERE " + string.Join(" ", whereParts);
+            }
+        }
+    }
+
+    private string GetTableAlias(string tableName)
+    {
+        // Generate a unique short alias
+        if (string.IsNullOrEmpty(tableName))
+            return "t";
+        
+        var tablesWithColumns = selectedTables
+            .Where(t => !string.IsNullOrEmpty(t.TableName) && t.SelectedColumns.Count > 0)
+            .ToList();
+        
+        var index = tablesWithColumns.FindIndex(t => t.TableName == tableName);
+        if (index >= 0)
+        {
+            return $"t{index + 1}";
+        }
+        
+        // Fallback: use first 3 letters
+        var parts = tableName.Split('_', ' ');
+        if (parts.Length > 1)
+        {
+            return string.Join("", parts.Select(p => p.Length > 0 ? p[0].ToString().ToLower() : ""));
+        }
+        return tableName.Length > 3 ? tableName.Substring(0, 3).ToLower() : tableName.ToLower();
+    }
+
+    private async Task ExecuteQuery()
+    {
+        if (!HasSelectedColumns())
+        {
+            ToastService.ShowWarning("Please select at least one column from at least one table", "No Columns Selected");
+            return;
+        }
+
+        isExecuting = true;
+        queryResult = null;
+
+        try
+        {
+            AppStateService.IsLoading = true;
+            var startTime = DateTime.Now;
+            queryResult = await DatabaseService.ExecuteQueryAsync(generatedSql);
+            var endTime = DateTime.Now;
+            var duration = (endTime - startTime).TotalMilliseconds;
+
+            PerformanceService.RecordQuery(generatedSql, duration);
+
+            ToastService.ShowSuccess($"Query executed successfully. {queryResult.Rows.Count} row(s) returned.", "Success");
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Query execution failed: {ex.Message}", "Error");
+        }
+        finally
+        {
+            isExecuting = false;
+            AppStateService.IsLoading = false;
+        }
+    }
+
+    private async Task CopySql()
+    {
+        if (string.IsNullOrEmpty(generatedSql))
+        {
+            ToastService.ShowWarning("No SQL to copy", "Empty");
+            return;
+        }
+
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("copyToClipboard", generatedSql);
+            ToastService.ShowSuccess("SQL copied to clipboard", "Copied");
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Failed to copy SQL: {ex.Message}", "Error");
+        }
+    }
+
+    private void NavigateToConnection()
+    {
+        NavigationManager.NavigateTo("/connection");
+    }
+}

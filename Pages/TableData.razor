@@ -1,0 +1,714 @@
+@page "/tabledata/{TableName}"
+@inject DatabaseService DatabaseService
+@inject IJSRuntime JSRuntime
+@inject ToastService ToastService
+@inject NavigationManager NavigationManager
+@inject AppStateService AppStateService
+@using DatabaseViewer.Services
+@implements IDisposable
+
+<PageTitle>Table: @tableName</PageTitle>
+
+@if (tableData != null)
+{
+    <div class="data-grid-container">
+        <div class="grid-header">
+            <h2>Table: @tableName</h2>
+            <button class="btn btn-secondary" @onclick="BackToTables">Back to Tables</button>
+        </div>
+
+        <!-- Hide Fields Modal -->
+        @if (showHideFieldsModal && columns != null)
+        {
+            <div class="modal-overlay" @onclick="CloseHideFieldsModal">
+                <div class="modal-content hide-fields-modal" @onclick:stopPropagation="true">
+                    <div class="modal-header">
+                        <h5>Hide/Show Columns</h5>
+                        <button class="btn-close" @onclick="CloseHideFieldsModal">✕</button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="row g-3">
+                            <!-- Displayed Fields Section -->
+                            <div class="col-md-6">
+                                <div class="fields-section displayed-fields">
+                                    <h6 class="section-title">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="display: inline-block; margin-right: 8px;">
+                                            <path d="M9 12L11 14L15 10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                            <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+                                        </svg>
+                                        Displayed Fields (@(columns.Count - hiddenColumns.Count))
+                                    </h6>
+                                    <div class="fields-list" style="max-height: 350px; overflow-y: auto;">
+                                        @if (columns.Count - hiddenColumns.Count == 0)
+                                        {
+                                            <p class="text-muted text-center py-3">No displayed fields</p>
+                                        }
+                                        else
+                                        {
+                                            @foreach (var column in columns.Where(c => !hiddenColumns.Contains(c)))
+                                            {
+                                                <div class="field-item" @onclick="() => HideColumn(column)">
+                                                    <span class="field-name">@column</span>
+                                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" class="field-icon">
+                                                        <path d="M18 6L6 18M6 6L18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                                    </svg>
+                                                </div>
+                                            }
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Hidden Fields Section -->
+                            <div class="col-md-6">
+                                <div class="fields-section hidden-fields">
+                                    <h6 class="section-title">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="display: inline-block; margin-right: 8px;">
+                                            <path d="M1 1L23 23" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                            <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+                                        </svg>
+                                        Hidden Fields (@hiddenColumns.Count)
+                                    </h6>
+                                    <div class="fields-list" style="max-height: 350px; overflow-y: auto;">
+                                        @if (hiddenColumns.Count == 0)
+                                        {
+                                            <p class="text-muted text-center py-3">No hidden fields</p>
+                                        }
+                                        else
+                                        {
+                                            @foreach (var column in columns.Where(c => hiddenColumns.Contains(c)))
+                                            {
+                                                <div class="field-item" @onclick="() => ShowColumn(column)">
+                                                    <span class="field-name">@column</span>
+                                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" class="field-icon">
+                                                        <path d="M9 12L11 14L15 10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                                        <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+                                                    </svg>
+                                                </div>
+                                            }
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button class="btn btn-secondary" @onclick="ShowAllColumns">Show All</button>
+                        <button class="btn btn-primary" @onclick="CloseHideFieldsModal">Done</button>
+                    </div>
+                </div>
+            </div>
+        }
+
+        <!-- Fullscreen Image Modal -->
+        @if (showImageModal)
+        {
+            <div class="image-modal" @onclick="CloseImageModal" @onkeydown="HandleKeyDown">
+                <div class="image-modal-content" @onclick:stopPropagation="true">
+                    <div class="image-modal-header">
+                        <button class="btn btn-sm btn-secondary" @onclick="CloseImageModal">✕ Close</button>
+                        <button class="btn btn-sm btn-primary" @onclick="DownloadImage">⬇ Download</button>
+                    </div>
+                    <div class="image-modal-body">
+                        <img src="@currentImageSrc" alt="Full size image" class="fullscreen-image" />
+                    </div>
+                </div>
+            </div>
+        }
+
+        <div class="grid-toolbar">
+            <div class="toolbar-left">
+                <button type="button" class="toolbar-btn @(viewMode == "grid" ? "active" : "")" @onclick="ToggleViewMode">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <rect x="3" y="3" width="7" height="7" stroke="currentColor" stroke-width="2"/>
+                        <rect x="14" y="3" width="7" height="7" stroke="currentColor" stroke-width="2"/>
+                        <rect x="3" y="14" width="7" height="7" stroke="currentColor" stroke-width="2"/>
+                        <rect x="14" y="14" width="7" height="7" stroke="currentColor" stroke-width="2"/>
+                    </svg>
+                    Grid
+                </button>
+                <button type="button" class="toolbar-btn @(showFilterPanel ? "active" : "") @(HasActiveFilter() ? "applied" : "")" @onclick="ToggleFilterPanel">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M3 6L10 13L14 9L21 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                        <path d="M21 12L21 16L17 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                    </svg>
+                    Filter
+                    @if (HasActiveFilter())
+                    {
+                        <span class="applied-badge"></span>
+                    }
+                </button>
+                <button type="button" class="toolbar-btn @(showSortPanel ? "active" : "") @(HasActiveSort() ? "applied" : "")" @onclick="ToggleSortPanel">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M3 6H21M7 12H21M11 18H21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                    </svg>
+                    Sort
+                    @if (HasActiveSort())
+                    {
+                        <span class="applied-badge"></span>
+                    }
+                </button>
+                <button type="button" class="toolbar-btn" @onclick="@(async () => await ShareView())">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M10 13C10.4295 13.5741 10.9774 14.0491 11.6066 14.3929C12.2357 14.7367 12.9315 14.9411 13.6467 14.9923C14.3618 15.0435 15.0796 14.9403 15.7513 14.6897C16.4231 14.4392 17.0331 14.047 17.54 13.54L20.54 10.54C21.4508 9.59695 21.9548 8.33394 21.9434 7.02296C21.932 5.71198 21.4061 4.45791 20.4791 3.53087C19.5521 2.60383 18.298 2.07799 16.987 2.0666C15.676 2.0552 14.413 2.55918 13.47 3.46997L11.75 5.17997" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                        <path d="M14 11C13.5705 10.4259 13.0226 9.95085 12.3934 9.60707C11.7643 9.26329 11.0685 9.05886 10.3533 9.00766C9.63816 8.95646 8.92037 9.05972 8.24864 9.31026C7.57691 9.5608 6.96688 9.95298 6.46 10.46L3.46 13.46C2.54918 14.403 2.0452 15.6661 2.05659 16.977C2.06799 18.288 2.59383 19.5421 3.52087 20.4691C4.44791 21.3962 5.70198 21.922 7.01296 21.9334C8.32394 21.9448 9.58695 21.4408 10.53 20.53L12.24 18.82" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                    </svg>
+                    Share view
+                </button>
+                <button type="button" class="toolbar-btn @(hiddenColumns.Count > 0 ? "active" : "")" @onclick="ShowHideFieldsModal">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20C7 20 3 16 3 11C3 6.03 7 2 12 2C16.97 2 21 6.03 21 11C21 12.5 20.5 13.9 19.7 15.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                        <path d="M1 1L23 23" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                    </svg>
+                    Hide fields
+                </button>
+            </div>
+        </div>
+
+        <!-- Sort Panel -->
+        @if (showSortPanel && columns != null && columns.Count > 0)
+        {
+            <div class="toolbar-panel sort-panel">
+                <h5 class="panel-title">Sort Options</h5>
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label">Sort Column:</label>
+                        <select class="form-select" @bind="sortColumn">
+                            <option value="">-- Select Column --</option>
+                            @foreach (var col in columns)
+                            {
+                                <option value="@col">@col</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">Sort Direction:</label>
+                        <select class="form-select" @bind="sortDirection">
+                            <option value="asc">Ascending</option>
+                            <option value="desc">Descending</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2 d-flex align-items-end">
+                        <button type="button" class="btn btn-primary w-100" @onclick="ApplySort">Apply Sort</button>
+                    </div>
+                </div>
+            </div>
+        }
+
+        <!-- Filter Panel -->
+        @if (showFilterPanel && columns != null && columns.Count > 0)
+        {
+            <div class="toolbar-panel filter-panel">
+                <h5 class="panel-title">Filter Options</h5>
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <label class="form-label">Filter Column:</label>
+                        <select class="form-select" @bind="filterColumn">
+                            <option value="">-- Select Column --</option>
+                            @foreach (var col in columns)
+                            {
+                                <option value="@col">@col</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">Filter Value:</label>
+                        <input type="text" class="form-control" @bind="filterValue" @bind:event="oninput" placeholder="Enter filter value..." />
+                    </div>
+                    <div class="col-md-4 d-flex align-items-end gap-2">
+                        <button type="button" class="btn btn-primary" @onclick="ApplyFilter">Apply Filter</button>
+                        <button type="button" class="btn btn-secondary" @onclick="ClearFilter">Clear</button>
+                    </div>
+                </div>
+            </div>
+        }
+
+        <div class="table-wrapper">
+            <div class="table-responsive">
+                <table class="modern-grid-table">
+                    <thead>
+                        <tr>
+                            <th class="row-number-header">#</th>
+                            @foreach (var column in columns ?? new List<string>())
+                            {
+                                @if (!hiddenColumns.Contains(column))
+                                {
+                                    <th>
+                                        <div class="sortable-header" @onclick="() => SortBy(column)">
+                                            <span>@column</span>
+                                            @if (sortColumn == column)
+                                            {
+                                                <span class="sort-indicator">@(sortDirection == "asc" ? "↑" : "↓")</span>
+                                            }
+                                            else
+                                            {
+                                                <span class="sort-indicator inactive">↕</span>
+                                            }
+                                        </div>
+                                    </th>
+                                }
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (tableData.Rows.Count == 0)
+                        {
+                            <tr>
+                                <td class="row-number"></td>
+                                <td colspan="@(columns?.Count ?? 0)" class="text-center">No data found</td>
+                            </tr>
+                        }
+                        else
+                        {
+                            @for (int i = 0; i < tableData.Rows.Count; i++)
+                            {
+                                var row = tableData.Rows[i];
+                                var rowIndex = (currentPage - 1) * pageSize + i + 1;
+                                <tr>
+                                    <td class="row-number">@rowIndex</td>
+                                    @foreach (var column in columns ?? new List<string>())
+                                    {
+                                        @if (!hiddenColumns.Contains(column))
+                                        {
+                                            <td>
+                                            @{
+                                                var cellValue = row[column];
+                                                var isImage = false;
+                                                
+                                                if (cellValue != null && cellValue != DBNull.Value)
+                                                {
+                                                    if (cellValue is byte[] bytes && bytes.Length > 0)
+                                                    {
+                                                        isImage = true;
+                                                    }
+                                                    else if (columnTypes != null && columnTypes.ContainsKey(column) && 
+                                                             DatabaseService.IsImageColumn(column, columnTypes[column]))
+                                                    {
+                                                        isImage = true;
+                                                    }
+                                                }
+                                                
+                                                if (isImage)
+                                                {
+                                                    @RenderImageCell(row, column)
+                                                }
+                                                else
+                                                {
+                                                    <span class="cell-content">@(cellValue?.ToString() ?? "")</span>
+                                                }
+                                            }
+                                            </td>
+                                        }
+                                    }
+                                </tr>
+                            }
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="pagination-section">
+            <div class="pagination-left">
+                <div class="page-size-selector">
+                    <label class="page-size-label">Page Size:</label>
+                    <select class="page-size-select" @bind="pageSize" @bind:after="OnPageSizeChanged">
+                        <option value="10">10</option>
+                        <option value="25">25</option>
+                        <option value="50">50</option>
+                        <option value="100">100</option>
+                    </select>
+                </div>
+            </div>
+            <div class="pagination-center">
+                <div class="pagination-info">
+                    Showing @((currentPage - 1) * pageSize + 1) to @(Math.Min(currentPage * pageSize, totalRecords)) of @totalRecords records
+                </div>
+            </div>
+            <div class="pagination-controls">
+                <button class="pagination-btn" 
+                        @onclick="() => ChangePage(1)" 
+                        disabled="@(currentPage == 1)">
+                    First
+                </button>
+                <button class="pagination-btn" 
+                        @onclick="() => ChangePage(currentPage - 1)" 
+                        disabled="@(currentPage == 1)">
+                    Previous
+                </button>
+                <span class="page-info">Page @currentPage of @totalPages</span>
+                <button class="pagination-btn" 
+                        @onclick="() => ChangePage(currentPage + 1)" 
+                        disabled="@(currentPage >= totalPages)">
+                    Next
+                </button>
+                <button class="pagination-btn" 
+                        @onclick="() => ChangePage(totalPages)" 
+                        disabled="@(currentPage >= totalPages)">
+                    Last
+                </button>
+            </div>
+        </div>
+    </div>
+}
+else
+{
+    <p>Loading data...</p>
+}
+
+@code {
+    [Parameter] public string TableName { get; set; } = string.Empty;
+    
+    private string tableName = string.Empty;
+    private DataTable? tableData;
+    private List<string>? columns;
+    private Dictionary<string, string>? columnTypes;
+    private int currentPage = 1;
+    private int pageSize = 25;
+    private int totalRecords = 0;
+    private int totalPages = 0;
+    private string? sortColumn;
+    private string? sortDirection = "asc";
+    private string? filterColumn;
+    private string? filterValue;
+    private bool showImageModal = false;
+    private string? currentImageSrc;
+    private string? currentImageFileName;
+    
+    // Toolbar state
+    private string viewMode = "grid";
+    private bool showFilterPanel = false;
+    private bool showSortPanel = false;
+    private bool showHideFieldsModal = false;
+    private HashSet<string> hiddenColumns = new HashSet<string>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!DatabaseService.IsConnected)
+        {
+            NavigationManager.NavigateTo("/connection");
+            return;
+        }
+
+        tableName = Uri.UnescapeDataString(TableName);
+        AppStateService.SelectedTable = tableName;
+        await LoadTableData();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var newTableName = Uri.UnescapeDataString(TableName);
+        if (newTableName != tableName)
+        {
+            tableName = newTableName;
+            AppStateService.SelectedTable = tableName;
+            currentPage = 1;
+            sortColumn = null;
+            sortDirection = "asc";
+            filterColumn = null;
+            filterValue = null;
+            hiddenColumns.Clear();
+            await LoadTableData();
+        }
+    }
+
+    private async Task LoadTableData()
+    {
+        if (string.IsNullOrEmpty(tableName))
+            return;
+
+        try
+        {
+            AppStateService.IsLoading = true;
+            
+            columns = await DatabaseService.GetTableColumnsAsync(tableName);
+            columnTypes = await DatabaseService.GetTableColumnTypesAsync(tableName);
+            totalRecords = await DatabaseService.GetTableRowCountAsync(tableName, filterColumn, filterValue);
+            totalPages = (int)Math.Ceiling(totalRecords / (double)pageSize);
+            tableData = await DatabaseService.GetTableDataAsync(tableName, currentPage, pageSize, 
+                sortColumn, sortDirection, filterColumn, filterValue);
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Error loading table data: {ex.Message}", "Load Error");
+            tableData = null;
+            columns = null;
+            columnTypes = null;
+        }
+        finally
+        {
+            AppStateService.IsLoading = false;
+        }
+    }
+
+    private RenderFragment RenderImageCell(DataRow row, string columnName)
+    {
+        return builder =>
+        {
+            var value = row[columnName];
+            if (value == null || value == DBNull.Value)
+            {
+                builder.AddContent(0, "");
+                return;
+            }
+
+            byte[]? imageBytes = null;
+            if (value is byte[] bytes)
+            {
+                imageBytes = bytes;
+            }
+            else if (value is string strValue && !string.IsNullOrEmpty(strValue))
+            {
+                try
+                {
+                    imageBytes = Convert.FromBase64String(strValue);
+                }
+                catch
+                {
+                    builder.AddContent(0, strValue);
+                    return;
+                }
+            }
+
+            if (imageBytes != null && imageBytes.Length > 0)
+            {
+                var base64 = Convert.ToBase64String(imageBytes);
+                var imageType = DetectImageType(imageBytes);
+                var imageSrc = $"data:image/{imageType};base64,{base64}";
+                var fileExtension = imageType == "png" ? "png" : (imageType == "gif" ? "gif" : "jpg");
+                
+                builder.OpenElement(0, "div");
+                builder.AddAttribute(1, "class", "image-preview-container");
+                builder.OpenElement(2, "img");
+                builder.AddAttribute(3, "src", imageSrc);
+                builder.AddAttribute(4, "class", "image-thumbnail");
+                builder.AddAttribute(5, "alt", "Preview");
+                builder.AddAttribute(6, "onclick", EventCallback.Factory.Create<Microsoft.AspNetCore.Components.Web.MouseEventArgs>(this, () => ShowImageModal(imageSrc, $"{columnName}_{row.Table.Rows.IndexOf(row)}.{fileExtension}")));
+                builder.AddAttribute(7, "style", "cursor: pointer; max-width: 100px; max-height: 100px;");
+                builder.CloseElement();
+                builder.CloseElement();
+            }
+            else
+            {
+                builder.AddContent(0, "");
+            }
+        };
+    }
+
+    private void ShowImageModal(string imageSrc, string fileName)
+    {
+        currentImageSrc = imageSrc;
+        currentImageFileName = fileName;
+        showImageModal = true;
+    }
+
+    private void CloseImageModal()
+    {
+        showImageModal = false;
+        currentImageSrc = null;
+        currentImageFileName = null;
+    }
+
+
+    private async Task DownloadImage()
+    {
+        if (string.IsNullOrEmpty(currentImageSrc) || string.IsNullOrEmpty(currentImageFileName))
+            return;
+
+        try
+        {
+            var base64Data = currentImageSrc.Split(',')[1];
+            var imageBytes = Convert.FromBase64String(base64Data);
+            await JSRuntime.InvokeVoidAsync("downloadFile", currentImageFileName, Convert.ToBase64String(imageBytes));
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Error downloading image: {ex.Message}", "Download Failed");
+        }
+    }
+
+    private void HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            CloseImageModal();
+        }
+    }
+
+    private string DetectImageType(byte[] imageBytes)
+    {
+        if (imageBytes.Length < 4)
+            return "jpeg";
+
+        if (imageBytes[0] == 0x89 && imageBytes[1] == 0x50 && imageBytes[2] == 0x4E && imageBytes[3] == 0x47)
+            return "png";
+
+        if (imageBytes[0] == 0x47 && imageBytes[1] == 0x49 && imageBytes[2] == 0x46 && imageBytes[3] == 0x38)
+            return "gif";
+
+        if (imageBytes[0] == 0xFF && imageBytes[1] == 0xD8 && imageBytes[2] == 0xFF)
+            return "jpeg";
+
+        if (imageBytes[0] == 0x42 && imageBytes[1] == 0x4D)
+            return "bmp";
+
+        return "jpeg";
+    }
+
+    private async Task SortBy(string column)
+    {
+        if (sortColumn == column)
+        {
+            sortDirection = sortDirection == "asc" ? "desc" : "asc";
+        }
+        else
+        {
+            sortColumn = column;
+            sortDirection = "asc";
+        }
+        currentPage = 1;
+        await LoadTableData();
+    }
+
+    private async Task ChangePage(int page)
+    {
+        if (page >= 1 && page <= totalPages)
+        {
+            currentPage = page;
+            await LoadTableData();
+        }
+    }
+
+    private async Task ApplyFilter()
+    {
+        currentPage = 1;
+        await LoadTableData();
+        showFilterPanel = false;
+        ToastService.ShowSuccess("Filter applied successfully", "Filter Applied");
+    }
+
+    private async Task ClearFilter()
+    {
+        filterColumn = null;
+        filterValue = null;
+        currentPage = 1;
+        await LoadTableData();
+        showFilterPanel = false;
+        ToastService.ShowSuccess("Filter cleared", "Filter Cleared");
+    }
+
+    private async Task ApplySort()
+    {
+        currentPage = 1;
+        await LoadTableData();
+        showSortPanel = false;
+        ToastService.ShowSuccess("Sort applied successfully", "Sort Applied");
+    }
+
+    private async Task OnPageSizeChanged()
+    {
+        currentPage = 1;
+        await LoadTableData();
+    }
+
+    private void ToggleViewMode()
+    {
+        viewMode = viewMode == "grid" ? "list" : "grid";
+        ToastService.ShowInfo($"View mode: {viewMode}", "View Changed");
+    }
+
+    private void ToggleFilterPanel()
+    {
+        showFilterPanel = !showFilterPanel;
+        if (showFilterPanel)
+        {
+            showSortPanel = false;
+        }
+    }
+
+    private void ToggleSortPanel()
+    {
+        showSortPanel = !showSortPanel;
+        if (showSortPanel)
+        {
+            showFilterPanel = false;
+        }
+    }
+
+    private async Task ShareView()
+    {
+        try
+        {
+            var uri = NavigationManager.Uri;
+            var queryParams = new Dictionary<string, string?>();
+            
+            if (!string.IsNullOrEmpty(filterColumn) && !string.IsNullOrEmpty(filterValue))
+            {
+                queryParams["filterColumn"] = filterColumn;
+                queryParams["filterValue"] = filterValue;
+            }
+            
+            if (!string.IsNullOrEmpty(sortColumn))
+            {
+                queryParams["sortColumn"] = sortColumn;
+                queryParams["sortDirection"] = sortDirection;
+            }
+            
+            var queryString = string.Join("&", queryParams.Where(kvp => kvp.Value != null).Select(kvp => $"{Uri.EscapeDataString(kvp.Key)}={Uri.EscapeDataString(kvp.Value ?? "")}"));
+            var shareUrl = string.IsNullOrEmpty(queryString) ? uri : $"{uri}?{queryString}";
+            
+            await JSRuntime.InvokeVoidAsync("navigator.clipboard.writeText", shareUrl);
+            ToastService.ShowSuccess("View URL copied to clipboard!", "Share View");
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Error sharing view: {ex.Message}", "Share Failed");
+        }
+    }
+
+    private void ShowHideFieldsModal()
+    {
+        showHideFieldsModal = true;
+    }
+
+    private void CloseHideFieldsModal()
+    {
+        showHideFieldsModal = false;
+    }
+
+    private void HideColumn(string column)
+    {
+        if (!hiddenColumns.Contains(column))
+        {
+            hiddenColumns.Add(column);
+        }
+    }
+
+    private void ShowColumn(string column)
+    {
+        if (hiddenColumns.Contains(column))
+        {
+            hiddenColumns.Remove(column);
+        }
+    }
+
+    private void ShowAllColumns()
+    {
+        hiddenColumns.Clear();
+    }
+
+    private bool HasActiveFilter() => !string.IsNullOrEmpty(filterColumn) && !string.IsNullOrEmpty(filterValue);
+    private bool HasActiveSort() => !string.IsNullOrEmpty(sortColumn);
+
+    private void BackToTables()
+    {
+        AppStateService.SelectedTable = null;
+        NavigationManager.NavigateTo("/tables");
+    }
+
+    public void Dispose()
+    {
+        // Cleanup if needed
+    }
+}
+

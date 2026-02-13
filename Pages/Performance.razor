@@ -1,0 +1,175 @@
+@page "/performance"
+@using DatabaseViewer.Services
+@inject DatabaseService DatabaseService
+@inject PerformanceService PerformanceService
+@inject ToastService ToastService
+@inject AppStateService AppStateService
+
+<PageTitle>Performance Monitoring</PageTitle>
+
+<div class="performance-container">
+    <div class="performance-header">
+        <h2>Performance Monitoring</h2>
+        <p class="performance-subtitle">Monitor database performance and query execution times</p>
+    </div>
+
+    @if (!DatabaseService.IsConnected)
+    {
+        <div class="no-connection-message">
+            <div class="no-connection-icon">
+                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M13 2L3 14H12L11 22L21 10H12L13 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+            </div>
+            <h2>Database Not Connected</h2>
+            <p>Please connect to a database to view performance metrics.</p>
+            <button class="btn btn-primary" @onclick="NavigateToConnection">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M13 2L3 14H12L11 22L21 10H12L13 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                Go to Connection
+            </button>
+        </div>
+    }
+    else
+    {
+        <div class="performance-content">
+            <div class="performance-stats">
+                <h3>Performance Metrics</h3>
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <div class="stat-icon">
+                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <path d="M13 2L3 14H12L11 22L21 10H12L13 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                        </div>
+                        <div class="stat-content">
+                            <div class="stat-label">Average Query Time</div>
+                            <div class="stat-value">@(averageQueryTime > 0 ? $"{averageQueryTime:F2}ms" : "N/A")</div>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon">
+                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <path d="M12 2L2 7L12 12L22 7L12 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path d="M2 17L12 22L22 17" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path d="M2 12L12 17L22 12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                        </div>
+                        <div class="stat-content">
+                            <div class="stat-label">Total Queries</div>
+                            <div class="stat-value">@totalQueries</div>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon">
+                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <path d="M21 16V8C20.9996 7.64928 20.9071 7.30481 20.7315 7.00116C20.556 6.69751 20.3037 6.44536 20 6.27L13 2.27C12.696 2.09446 12.3511 2.00205 12 2.00205C11.6489 2.00205 11.304 2.09446 11 2.27L4 6.27C3.69626 6.44536 3.44398 6.69751 3.26846 7.00116C3.09294 7.30481 3.00036 7.64928 3 8V16C3.00036 16.3507 3.09294 16.6952 3.26846 16.9988C3.44398 17.3025 3.69626 17.5546 4 17.73L11 21.73C11.304 21.9055 11.6489 21.9979 12 21.9979C12.3511 21.9979 12.696 21.9055 13 21.73L20 17.73C20.3037 17.5546 20.556 17.3025 20.7315 16.9988C20.9071 16.6952 20.9996 16.3507 21 16Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path d="M3.27 6.96L12 12.01L20.73 6.96" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path d="M12 22.08V12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                        </div>
+                        <div class="stat-content">
+                            <div class="stat-label">Database Size</div>
+                            <div class="stat-value">@(databaseSize > 0 ? $"{databaseSize / 1024.0 / 1024.0:F2} MB" : "N/A")</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="query-history">
+                <h3>Query History</h3>
+                <div class="history-list">
+                    @if (queryHistory != null && queryHistory.Count > 0)
+                    {
+                        @foreach (var query in queryHistory.OrderByDescending(q => q.Timestamp).Take(10))
+                        {
+                            <div class="history-item">
+                                <div class="history-header">
+                                    <span class="history-time">@query.Timestamp.ToString("HH:mm:ss")</span>
+                                    <span class="history-duration">@query.Duration.ToString("F2")ms</span>
+                                </div>
+                                <div class="history-query">@query.Query</div>
+                            </div>
+                        }
+                    }
+                    else
+                    {
+                        <p class="no-history">No query history available. Execute queries to see performance metrics.</p>
+                    }
+                </div>
+            </div>
+
+            <div class="performance-actions">
+                <button class="btn btn-primary" @onclick="RefreshMetrics" disabled="@isLoading">
+                    @if (isLoading)
+                    {
+                        <span>Loading...</span>
+                    }
+                    else
+                    {
+                        <span>Refresh Metrics</span>
+                    }
+                </button>
+                <button class="btn btn-secondary" @onclick="ClearHistory">
+                    Clear History
+                </button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Inject] private NavigationManager NavigationManager { get; set; } = null!;
+    
+    private double averageQueryTime = 0;
+    private int totalQueries = 0;
+    private double databaseSize = 0;
+    private List<QueryHistoryItem>? queryHistory;
+    private bool isLoading = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (DatabaseService.IsConnected)
+        {
+            await RefreshMetrics();
+            queryHistory = PerformanceService.GetQueryHistory();
+        }
+    }
+
+    private async Task RefreshMetrics()
+    {
+        isLoading = true;
+        try
+        {
+            AppStateService.IsLoading = true;
+            var metrics = await PerformanceService.GetPerformanceMetricsAsync();
+            averageQueryTime = metrics.AverageQueryTime;
+            totalQueries = metrics.TotalQueries;
+            databaseSize = metrics.DatabaseSize;
+            queryHistory = PerformanceService.GetQueryHistory();
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Error loading metrics: {ex.Message}", "Error");
+        }
+        finally
+        {
+            isLoading = false;
+            AppStateService.IsLoading = false;
+        }
+    }
+
+    private void ClearHistory()
+    {
+        PerformanceService.ClearHistory();
+        queryHistory = new List<QueryHistoryItem>();
+        ToastService.ShowSuccess("Query history cleared", "Cleared");
+    }
+
+    private void NavigateToConnection()
+    {
+        NavigationManager.NavigateTo("/connection");
+    }
+}
+

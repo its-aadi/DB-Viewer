@@ -1,0 +1,62 @@
+@inject ToastService ToastService
+@implements IDisposable
+
+<div class="toast-container">
+    @foreach (var toast in toasts)
+    {
+        <div class="toast @GetToastClass(toast.Type) show" role="alert">
+            <div class="toast-header">
+                <strong class="me-auto">@toast.Title</strong>
+                <button type="button" class="btn-close" @onclick="() => RemoveToast(toast)" aria-label="Close"></button>
+            </div>
+            <div class="toast-body">
+                @toast.Message
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<ToastMessage> toasts = new();
+
+    protected override void OnInitialized()
+    {
+        ToastService.OnShow += HandleToast;
+    }
+
+    private void HandleToast(ToastMessage message)
+    {
+        toasts.Add(message);
+        InvokeAsync(StateHasChanged);
+
+        // Auto-remove after duration
+        _ = Task.Delay(message.Duration).ContinueWith(_ =>
+        {
+            RemoveToast(message);
+        });
+    }
+
+    private void RemoveToast(ToastMessage toast)
+    {
+        toasts.Remove(toast);
+        InvokeAsync(StateHasChanged);
+    }
+
+    private string GetToastClass(ToastType type)
+    {
+        return type switch
+        {
+            ToastType.Success => "toast-success",
+            ToastType.Error => "toast-error",
+            ToastType.Warning => "toast-warning",
+            ToastType.Info => "toast-info",
+            _ => ""
+        };
+    }
+
+    public void Dispose()
+    {
+        ToastService.OnShow -= HandleToast;
+    }
+}
+

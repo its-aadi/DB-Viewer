@@ -1,0 +1,34 @@
+<ErrorBoundary @ref="errorBoundary">
+    <ChildContent>
+        <Router AppAssembly="@typeof(App).Assembly">
+            <Found Context="routeData">
+                <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)" />
+                <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+            </Found>
+            <NotFound>
+                <PageTitle>Not found</PageTitle>
+                <LayoutView Layout="@typeof(MainLayout)">
+                    <p role="alert">Sorry, there's nothing at this address.</p>
+                </LayoutView>
+            </NotFound>
+        </Router>
+    </ChildContent>
+    <ErrorContent>
+        <LayoutView Layout="@typeof(MainLayout)">
+            <div class="error-boundary">
+                <h2>Something went wrong</h2>
+                <p>An error occurred while rendering this component.</p>
+                <button class="btn btn-primary" @onclick="RecoverError">Retry</button>
+            </div>
+        </LayoutView>
+    </ErrorContent>
+</ErrorBoundary>
+
+@code {
+    private ErrorBoundary? errorBoundary;
+
+    private void RecoverError()
+    {
+        errorBoundary?.Recover();
+    }
+}

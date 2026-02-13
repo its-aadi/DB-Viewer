@@ -1,0 +1,432 @@
+@page "/connection"
+@using Microsoft.JSInterop
+@inject DatabaseService DatabaseService
+@inject ToastService ToastService
+@inject NavigationManager NavigationManager
+@inject AppStateService AppStateService
+@inject IJSRuntime JSRuntime
+@using DatabaseViewer.Services
+
+<PageTitle>Database Connection</PageTitle>
+
+<div class="connection-form">
+    <div class="connection-header">
+        <h2>Database Connection</h2>
+        <div class="connection-header-actions">
+            @if (DatabaseService.IsConnected)
+            {
+                <button class="btn btn-danger" @onclick="DisconnectDatabase">Disconnect</button>
+            }
+            <button class="btn btn-secondary" @onclick="NavigateToHome">Back to Home</button>
+        </div>
+    </div>
+    
+    <EditForm Model="@connectionModel" OnValidSubmit="@ConnectToDatabase">
+        <DataAnnotationsValidator />
+        <div class="database-type-selection">
+            <label class="selection-label">Select Database Type: <span class="required-asterisk">*</span></label>
+            <div class="database-options">
+                <label class="database-option sql-server-option @(connectionModel.DatabaseType == DatabaseType.SqlServer ? "selected" : "")">
+                    <input type="radio" name="databaseType" checked="@(connectionModel.DatabaseType == DatabaseType.SqlServer)" @onchange="@(() => { connectionModel.DatabaseType = DatabaseType.SqlServer; OnDatabaseTypeChanged(); })" />
+                    <div class="database-option-content">
+                        <div class="database-logo sql-server-logo">
+                            <img src="/images/icons8-sql-server-480.png" alt="SQL Server" width="56" height="56" />
+                        </div>
+                        <div class="database-name">SQL Server</div>
+                    </div>
+                </label>
+                <label class="database-option postgresql-option @(connectionModel.DatabaseType == DatabaseType.PostgreSQL ? "selected" : "")">
+                    <input type="radio" name="databaseType" checked="@(connectionModel.DatabaseType == DatabaseType.PostgreSQL)" @onchange="@(() => { connectionModel.DatabaseType = DatabaseType.PostgreSQL; OnDatabaseTypeChanged(); })" />
+                    <div class="database-option-content">
+                        <div class="database-logo postgresql-logo">
+                            <img src="/images/icons8-postgresql-480.png" alt="PostgreSQL" width="56" height="56" />
+                        </div>
+                        <div class="database-name">PostgreSQL</div>
+                    </div>
+                </label>
+            </div>
+        </div>
+        <div class="row">
+            <div class="col-md-6">
+                <div class="form-group">
+                    <label for="server">@(connectionModel.DatabaseType == DatabaseType.PostgreSQL ? "Host:" : "Server:") <span class="required-asterisk">*</span></label>
+                    <InputText @bind-Value="connectionModel.Server" 
+                               class="form-control" 
+                               placeholder="@(connectionModel.DatabaseType == DatabaseType.PostgreSQL ? "localhost" : "localhost or server\\instance")" />
+                    <ValidationMessage For="@(() => connectionModel.Server)" class="validation-error" />
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="form-group">
+                    <label for="database">Database: <span class="required-asterisk">*</span></label>
+                    <InputText @bind-Value="connectionModel.Database" 
+                               class="form-control" 
+                               placeholder="Database name" />
+                    <ValidationMessage For="@(() => connectionModel.Database)" class="validation-error" />
+                </div>
+            </div>
+        </div>
+        @if (connectionModel.DatabaseType == DatabaseType.PostgreSQL)
+        {
+            <div class="row">
+                <div class="col-md-6">
+                    <div class="form-group">
+                        <label for="port">Port:</label>
+                        <InputNumber @bind-Value="connectionModel.Port" 
+                                     class="form-control" 
+                                     placeholder="5432" />
+                    </div>
+                </div>
+            </div>
+        }
+        <div class="row">
+            <div class="col-md-6">
+                <div class="form-group">
+                    <label for="userId">User Id: @if (connectionModel.DatabaseType == DatabaseType.SqlServer) { <span class="required-asterisk">*</span> }</label>
+                    <InputText @bind-Value="connectionModel.UserId" 
+                               class="form-control" 
+                               placeholder="Username" />
+                    <ValidationMessage For="@(() => connectionModel.UserId)" />
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="form-group">
+                    <label for="password">Password: @if (connectionModel.DatabaseType == DatabaseType.SqlServer) { <span class="required-asterisk">*</span> }</label>
+                    <InputText @bind-Value="connectionModel.Password" 
+                               type="password"
+                               class="form-control" 
+                               placeholder="Password" />
+                    <ValidationMessage For="@(() => connectionModel.Password)" />
+                </div>
+            </div>
+        </div>
+        <div class="row">
+            <div class="col-md-6">
+                <div class="form-group">
+                    <label for="timeout">Connection Timeout (seconds):</label>
+                    <InputNumber @bind-Value="connectionModel.Timeout"
+                                 class="form-control"
+                                 placeholder="30" />
+                </div>
+            </div>
+        </div>
+        <div class="form-group">
+            <div class="form-check">
+                <input type="checkbox" class="form-check-input" id="stayConnected" @bind="stayConnected" />
+                <label class="form-check-label" for="stayConnected">
+                    Stay Connected (Save credentials and auto-reconnect on page refresh)
+                </label>
+            </div>
+        </div>
+        <div class="form-group">
+            <button type="submit" class="btn btn-primary">Connect</button>
+            <button type="button" class="btn btn-secondary ms-2" @onclick="TestConnection">Test Connection</button>
+        </div>
+    </EditForm>
+</div>
+
+@code {
+    private ConnectionModel connectionModel = new();
+    private bool stayConnected = false;
+    private const string STORAGE_KEY = "dbConnectionCredentials";
+
+    private void OnDatabaseTypeChanged()
+    {
+        StateHasChanged();
+    }
+
+    private string BuildConnectionString()
+    {
+        if (connectionModel.DatabaseType == DatabaseType.SqlServer)
+        {
+            // Fresh, simple SQL Server connection string
+            var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder
+            {
+                DataSource = connectionModel.Server,
+                InitialCatalog = connectionModel.Database,
+                UserID = connectionModel.UserId,
+                Password = connectionModel.Password,
+                IntegratedSecurity = false,
+                Encrypt = false,
+                TrustServerCertificate = true,
+                ConnectTimeout = connectionModel.Timeout ?? 30
+            };
+            
+            return builder.ConnectionString;
+        }
+        else // PostgreSQL
+        {
+            var builder = new Npgsql.NpgsqlConnectionStringBuilder();
+            
+            if (!string.IsNullOrWhiteSpace(connectionModel.Server))
+            {
+                builder.Host = connectionModel.Server;
+            }
+            
+            if (connectionModel.Port.HasValue && connectionModel.Port.Value > 0)
+            {
+                builder.Port = connectionModel.Port.Value;
+            }
+            
+            if (!string.IsNullOrWhiteSpace(connectionModel.Database))
+            {
+                builder.Database = connectionModel.Database;
+            }
+            
+            if (!string.IsNullOrWhiteSpace(connectionModel.UserId))
+            {
+                builder.Username = connectionModel.UserId;
+            }
+            if (!string.IsNullOrWhiteSpace(connectionModel.Password))
+            {
+                builder.Password = connectionModel.Password;
+            }
+            
+            if (connectionModel.Timeout.HasValue && connectionModel.Timeout.Value > 0)
+            {
+                builder.CommandTimeout = connectionModel.Timeout.Value;
+            }
+            
+            return builder.ConnectionString;
+        }
+    }
+
+    private async Task ConnectToDatabase()
+    {
+        try
+        {
+            AppStateService.IsLoading = true;
+            
+            // Validate required fields for SQL Server
+            if (connectionModel.DatabaseType == DatabaseType.SqlServer)
+            {
+                if (string.IsNullOrWhiteSpace(connectionModel.Server) ||
+                    string.IsNullOrWhiteSpace(connectionModel.Database) ||
+                    string.IsNullOrWhiteSpace(connectionModel.UserId) ||
+                    string.IsNullOrWhiteSpace(connectionModel.Password))
+                {
+                    ToastService.ShowError("Please provide Server, Database, User Id and Password for SQL Server.", "Connection Error");
+                    return;
+                }
+            }
+
+            var connectionString = BuildConnectionString();
+            DatabaseService.SetConnectionString(connectionString, connectionModel.DatabaseType);
+            AppStateService.Tables = await DatabaseService.GetTablesAsync();
+            
+            // Save credentials if "Stay Connected" is checked
+            if (stayConnected)
+            {
+                await SaveCredentials();
+            }
+            else
+            {
+                await ClearCredentials();
+            }
+            
+            ToastService.ShowSuccess("Successfully connected to database!", "Connection Successful");
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Error connecting to database: {ex.Message}", "Connection Failed");
+            DatabaseService.SetConnectionString(null);
+            AppStateService.Tables = null;
+        }
+        finally
+        {
+            AppStateService.IsLoading = false;
+        }
+    }
+
+    private async Task TestConnection()
+    {
+        try
+        {
+            AppStateService.IsLoading = true;
+            
+            // Validate required fields for SQL Server
+            if (connectionModel.DatabaseType == DatabaseType.SqlServer)
+            {
+                if (string.IsNullOrWhiteSpace(connectionModel.Server) ||
+                    string.IsNullOrWhiteSpace(connectionModel.Database) ||
+                    string.IsNullOrWhiteSpace(connectionModel.UserId) ||
+                    string.IsNullOrWhiteSpace(connectionModel.Password))
+                {
+                    ToastService.ShowError("Please provide Server, Database, User Id and Password for SQL Server.", "Connection Error");
+                    return;
+                }
+            }
+
+            var connectionString = BuildConnectionString();
+            
+            // Simple connection test
+            if (connectionModel.DatabaseType == DatabaseType.SqlServer)
+            {
+                using var connection = new Microsoft.Data.SqlClient.SqlConnection(connectionString);
+                await connection.OpenAsync();
+            }
+            else // PostgreSQL
+            {
+                using var connection = new Npgsql.NpgsqlConnection(connectionString);
+                await connection.OpenAsync();
+            }
+            
+            ToastService.ShowSuccess("Connection test successful!", "Test Connection");
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Connection test failed: {ex.Message}", "Test Failed");
+        }
+        finally
+        {
+            AppStateService.IsLoading = false;
+        }
+    }
+
+    private void NavigateToHome()
+    {
+        NavigationManager.NavigateTo("/");
+    }
+
+    private async Task DisconnectDatabase()
+    {
+        DatabaseService.SetConnectionString(null);
+        AppStateService.Tables = null;
+        connectionModel = new ConnectionModel(); // Reset form
+        stayConnected = false;
+        await ClearCredentials();
+        StateHasChanged();
+        ToastService.ShowSuccess("Disconnected from database", "Disconnected");
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Try to load saved credentials and auto-reconnect
+        await LoadSavedCredentials();
+    }
+
+    private async Task SaveCredentials()
+    {
+        try
+        {
+            var credentials = new
+            {
+                DatabaseType = connectionModel.DatabaseType.ToString(),
+                Server = connectionModel.Server,
+                Database = connectionModel.Database,
+                Port = connectionModel.Port,
+                UserId = connectionModel.UserId,
+                Password = connectionModel.Password, // Note: In production, consider encryption
+                Timeout = connectionModel.Timeout
+            };
+            var json = System.Text.Json.JsonSerializer.Serialize(credentials);
+            await JSRuntime.InvokeVoidAsync("localStorage.setItem", STORAGE_KEY, json);
+        }
+        catch (Exception ex)
+        {
+            // Silently fail - localStorage might not be available
+            System.Diagnostics.Debug.WriteLine($"Failed to save credentials: {ex.Message}");
+        }
+    }
+
+    private async Task ClearCredentials()
+    {
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("localStorage.removeItem", STORAGE_KEY);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Failed to clear credentials: {ex.Message}");
+        }
+    }
+
+    private async Task LoadSavedCredentials()
+    {
+        try
+        {
+            var json = await JSRuntime.InvokeAsync<string>("localStorage.getItem", STORAGE_KEY);
+            if (!string.IsNullOrEmpty(json))
+            {
+                var credentials = System.Text.Json.JsonSerializer.Deserialize<SavedCredentials>(json);
+                if (credentials != null)
+                {
+                    connectionModel.DatabaseType = Enum.Parse<DatabaseType>(credentials.DatabaseType);
+                    connectionModel.Server = credentials.Server ?? "";
+                    connectionModel.Database = credentials.Database ?? "";
+                    connectionModel.Port = credentials.Port;
+                    connectionModel.UserId = credentials.UserId ?? "";
+                    connectionModel.Password = credentials.Password ?? "";
+                    connectionModel.Timeout = credentials.Timeout ?? 30;
+                    stayConnected = true;
+                    
+                    // Auto-reconnect
+                    await AutoReconnect();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            // Silently fail - credentials might not exist or localStorage unavailable
+            System.Diagnostics.Debug.WriteLine($"Failed to load credentials: {ex.Message}");
+        }
+    }
+
+    private async Task AutoReconnect()
+    {
+        try
+        {
+            AppStateService.IsLoading = true;
+            var connectionString = BuildConnectionString();
+            DatabaseService.SetConnectionString(connectionString, connectionModel.DatabaseType);
+            AppStateService.Tables = await DatabaseService.GetTablesAsync();
+            ToastService.ShowInfo("Auto-reconnected to database", "Auto-Connect");
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            // Auto-reconnect failed - clear saved credentials
+            await ClearCredentials();
+            stayConnected = false;
+            DatabaseService.SetConnectionString(null);
+            AppStateService.Tables = null;
+            ToastService.ShowWarning("Auto-reconnect failed. Please connect manually.", "Connection Failed");
+        }
+        finally
+        {
+            AppStateService.IsLoading = false;
+        }
+    }
+
+    private class SavedCredentials
+    {
+        public string DatabaseType { get; set; } = "";
+        public string? Server { get; set; }
+        public string? Database { get; set; }
+        public int? Port { get; set; }
+        public string? UserId { get; set; }
+        public string? Password { get; set; }
+        public int? Timeout { get; set; }
+    }
+
+    public class ConnectionModel
+    {
+        public DatabaseType DatabaseType { get; set; } = DatabaseType.SqlServer;
+        
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Server/Host is required")]
+        public string Server { get; set; } = string.Empty;
+        
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Database is required")]
+        public string Database { get; set; } = string.Empty;
+        
+        public int? Port { get; set; }
+        
+        public string? UserId { get; set; }
+        
+        public string? Password { get; set; }
+        
+        public int? Timeout { get; set; } = 30;
+    }
+}
+

@@ -1,0 +1,1050 @@
+@page "/sql-editor"
+@using System.Data.Common
+@using System.Text
+@using System.Linq
+@using System.Threading
+@using DatabaseViewer.Services
+@inject DatabaseService DatabaseService
+@inject ToastService ToastService
+@inject AppStateService AppStateService
+@inject PerformanceService PerformanceService
+@inject NavigationManager NavigationManager
+@inject IJSRuntime JSRuntime
+
+<PageTitle>SQL Editor</PageTitle>
+
+<div class="sql-editor-container">
+    <div class="editor-header">
+        <div class="header-left">
+            <div class="editor-title-section">
+                <h2>SQL Editor</h2>
+            </div>
+        </div>
+        <div class="editor-actions">
+            <button class="btn btn-icon" @onclick="ToggleHistory" title="Query History">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M12 8V12L16 14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/>
+                </svg>
+            </button>
+            <button class="btn btn-icon" @onclick="ShowTemplates" title="Query Templates">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M14 2H6C5.46957 2 4.96086 2.21071 4.58579 2.58579C4.21071 2.96086 4 3.46957 4 4V20C4 20.5304 4.21071 21.0391 4.58579 21.4142C4.96086 21.7893 5.46957 22 6 22H18C18.5304 22 19.0391 21.7893 19.4142 21.4142C19.7893 21.0391 20 20.5304 20 20V8L14 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M14 2V8H20" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+            </button>
+            <button class="btn btn-primary" @onclick="ExecuteQuery" disabled="@(!DatabaseService.IsConnected || isExecuting)">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M5 3L19 12L5 21V3Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                Execute
+                <span class="btn-shortcut">Ctrl+Enter</span>
+            </button>
+            <button class="btn btn-danger" @onclick="CancelQuery" disabled="@(!isExecuting)" title="Cancel Query">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/>
+                    <path d="M15 9L9 15M9 9L15 15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+                Cancel
+            </button>
+            <button class="btn btn-secondary" @onclick="ClearQuery" title="Clear Query">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M3 6H5H21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                    <path d="M8 6V4C8 3.46957 8.21071 2.96086 8.58579 2.58579C8.96086 2.21071 9.46957 2 10 2H14C14.5304 2 15.0391 2.21071 15.4142 2.58579C15.7893 2.96086 16 3.46957 16 4V6M19 6V20C19 20.5304 18.7893 21.0391 18.4142 21.4142C18.0391 21.7893 17.5304 22 17 22H7C6.46957 22 5.96086 21.7893 5.58579 21.4142C5.21071 21.0391 5 20.5304 5 20V6H19Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                Clear
+            </button>
+        </div>
+    </div>
+
+    @if (!DatabaseService.IsConnected)
+    {
+        <div class="no-connection-message">
+            <div class="no-connection-icon">
+                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M13 2L3 14H12L11 22L21 10H12L13 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+            </div>
+            <h2>Database Not Connected</h2>
+            <p>Please connect to a database to use the SQL Editor.</p>
+            <button class="btn btn-primary" @onclick="NavigateToConnection">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M13 2L3 14H12L11 22L21 10H12L13 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                Go to Connection
+            </button>
+        </div>
+    }
+    else
+    {
+        <div class="editor-layout">
+            @if (showHistory)
+            {
+                <div class="history-panel">
+                    <div class="panel-header">
+                        <h3>Query History</h3>
+                        <button class="btn-icon-small" @onclick="ToggleHistory" title="Close">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <path d="M18 6L6 18M6 6L18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                            </svg>
+                        </button>
+                    </div>
+                    <div class="history-list">
+                        @if (queryHistory.Count == 0)
+                        {
+                            <div class="empty-state">
+                                <p>No query history yet</p>
+                            </div>
+                        }
+                        else
+                        {
+                            @foreach (var historyItem in queryHistory.OrderByDescending(h => h.Timestamp).Take(20))
+                            {
+                                <div class="history-item" @onclick="@(() => LoadQueryFromHistory(historyItem.Query))">
+                                    <div class="history-item-header">
+                                        <span class="history-time">@historyItem.Timestamp.ToString("MM/dd HH:mm:ss")</span>
+                                        <span class="history-duration">@historyItem.ExecutionTime.ToString("F0")ms</span>
+                                    </div>
+                                    <div class="history-query">@(historyItem.Query.Length > 100 ? historyItem.Query.Substring(0, 100) + "..." : historyItem.Query)</div>
+                                </div>
+                            }
+                        }
+                    </div>
+                </div>
+            }
+            
+            <div class="editor-content">
+                <div class="query-input-section">
+                    <div class="query-header">
+                        <label class="form-label">SQL Query</label>
+                        <div class="query-actions">
+                            <button class="btn btn-sm btn-outline" @onclick="FormatQuery" title="Format Query">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                    <path d="M3 6H21M7 12H17M11 18H13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                </svg>
+                                Format
+                            </button>
+                        </div>
+                    </div>
+                    <div class="sql-editor-wrapper">
+                        <textarea class="form-control sql-textarea" style="padding: 0.75rem 4rem !important;" @bind="sqlQuery" @bind:event="oninput" 
+                                  @onkeydown="@(e => HandleKeyDown(e))" rows="15" 
+                                  placeholder="Enter your SQL query here...&#10;&#10;Example:&#10;SELECT * FROM Users WHERE Id = 1"></textarea>
+                        <div class="editor-line-numbers">
+                            @for (int i = 1; i <= GetLineCount(); i++)
+                            {
+                                <div class="line-number">@i</div>
+                            }
+                        </div>
+                    </div>
+                    <div class="query-info">
+                        <div class="query-stats">
+                            <span>Lines: @GetLineCount()</span>
+                            <span>Characters: @sqlQuery.Length</span>
+                        </div>
+                        <div class="query-hints">
+                            <span class="query-hint">
+                                <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to execute
+                            </span>
+                        </div>
+                    </div>
+                </div>
+
+            @if (isExecuting)
+            {
+                <div class="loading-section">
+                    <div class="spinner-small"></div>
+                    <p>Executing query...</p>
+                </div>
+            }
+
+                @if (queryResult != null)
+                {
+                    <div class="data-grid-container">
+                        <div class="grid-header">
+                            <h2>Query Results</h2>
+                            <button class="btn btn-secondary" @onclick="ExportToCsv" title="Export to CSV">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                    <path d="M21 15V19C21 19.5304 20.7893 20.0391 20.4142 20.4142C20.0391 20.7893 19.5304 21 19 21H5C4.46957 21 3.96086 20.7893 3.58579 20.4142C3.21071 20.0391 3 19.5304 3 19V5C3 4.46957 3.21071 3.96086 3.58579 3.58579C3.96086 3.21071 4.46957 3 5 3H9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                    <path d="M12 11V21M17 16L21 12L17 8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                </svg>
+                                Export CSV
+                            </button>
+                        </div>
+
+                        <!-- Hide Fields Modal -->
+                        @if (showHideFieldsModal && queryResult != null)
+                        {
+                            <div class="modal-overlay" @onclick="CloseHideFieldsModal">
+                                <div class="modal-content hide-fields-modal" @onclick:stopPropagation="true">
+                                    <div class="modal-header">
+                                        <h5>Hide/Show Columns</h5>
+                                        <button class="btn-close" @onclick="CloseHideFieldsModal">✕</button>
+                                    </div>
+                                    <div class="modal-body">
+                                        <div class="row g-3">
+                                            <!-- Displayed Fields Section -->
+                                            <div class="col-md-6">
+                                                <div class="fields-section displayed-fields">
+                                                    <h6 class="section-title">
+                                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="display: inline-block; margin-right: 8px;">
+                                                            <path d="M9 12L11 14L15 10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                                            <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+                                                        </svg>
+                                                        Displayed Fields (@(queryResult.Columns.Count - hiddenColumns.Count))
+                                                    </h6>
+                                                    <div class="fields-list" style="max-height: 350px; overflow-y: auto;">
+                                                        @if (queryResult.Columns.Count - hiddenColumns.Count == 0)
+                                                        {
+                                                            <p class="text-muted text-center py-3">No displayed fields</p>
+                                                        }
+                                                        else
+                                                        {
+                                                            @foreach (DataColumn column in queryResult.Columns.Cast<DataColumn>().Where(c => !hiddenColumns.Contains(c.ColumnName)))
+                                                            {
+                                                                <div class="field-item" @onclick="() => HideColumn(column.ColumnName)">
+                                                                    <span class="field-name">@column.ColumnName</span>
+                                                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" class="field-icon">
+                                                                        <path d="M18 6L6 18M6 6L18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                                                    </svg>
+                                                                </div>
+                                                            }
+                                                        }
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <!-- Hidden Fields Section -->
+                                            <div class="col-md-6">
+                                                <div class="fields-section hidden-fields">
+                                                    <h6 class="section-title">
+                                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="display: inline-block; margin-right: 8px;">
+                                                            <path d="M1 1L23 23" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                                            <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+                                                        </svg>
+                                                        Hidden Fields (@hiddenColumns.Count)
+                                                    </h6>
+                                                    <div class="fields-list" style="max-height: 350px; overflow-y: auto;">
+                                                        @if (hiddenColumns.Count == 0)
+                                                        {
+                                                            <p class="text-muted text-center py-3">No hidden fields</p>
+                                                        }
+                                                        else
+                                                        {
+                                                            @foreach (DataColumn column in queryResult.Columns.Cast<DataColumn>().Where(c => hiddenColumns.Contains(c.ColumnName)))
+                                                            {
+                                                                <div class="field-item" @onclick="() => ShowColumn(column.ColumnName)">
+                                                                    <span class="field-name">@column.ColumnName</span>
+                                                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" class="field-icon">
+                                                                        <path d="M9 12L11 14L15 10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                                                        <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+                                                                    </svg>
+                                                                </div>
+                                                            }
+                                                        }
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="modal-footer">
+                                        <button class="btn btn-secondary" @onclick="ShowAllColumns">Show All</button>
+                                        <button class="btn btn-primary" @onclick="CloseHideFieldsModal">Done</button>
+                                    </div>
+                                </div>
+                            </div>
+                        }
+
+                        <!-- Fullscreen Image Modal -->
+                        @if (showImageModal)
+                        {
+                            <div class="image-modal" @onclick="CloseImageModal" @onkeydown="HandleKeyDown">
+                                <div class="image-modal-content" @onclick:stopPropagation="true">
+                                    <div class="image-modal-header">
+                                        <button class="btn btn-sm btn-secondary" @onclick="CloseImageModal">✕ Close</button>
+                                        <button class="btn btn-sm btn-primary" @onclick="DownloadImage">⬇ Download</button>
+                                    </div>
+                                    <div class="image-modal-body">
+                                        <img src="@currentImageSrc" alt="Full size image" class="fullscreen-image" />
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                        <div class="table-wrapper">
+                            <div class="table-responsive">
+                                <table class="modern-grid-table">
+                                    <thead>
+                                        <tr>
+                                            <th class="row-number-header">#</th>
+                                            @foreach (DataColumn column in queryResult.Columns.Cast<DataColumn>())
+                                            {
+                                                @if (!hiddenColumns.Contains(column.ColumnName))
+                                                {
+                                                    <th>
+                                                        <div class="sortable-header" @onclick="() => SortBy(column.ColumnName)">
+                                                            <span>@column.ColumnName</span>
+                                                            @if (sortColumn == column.ColumnName)
+                                                            {
+                                                                <span class="sort-indicator">@(sortDirection == "asc" ? "↑" : "↓")</span>
+                                                            }
+                                                            else
+                                                            {
+                                                                <span class="sort-indicator inactive">↕</span>
+                                                            }
+                                                        </div>
+                                                    </th>
+                                                }
+                                            }
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @if (GetPaginatedRows().Count == 0)
+                                        {
+                                            <tr>
+                                                <td colspan="@(queryResult.Columns.Count - hiddenColumns.Count + 1)" class="text-center">No results found</td>
+                                            </tr>
+                                        }
+                                        else
+                                        {
+                                            var startIndex = (currentPage - 1) * pageSize;
+                                            var paginatedRows = GetPaginatedRows();
+                                            @for (int i = 0; i < paginatedRows.Count; i++)
+                                            {
+                                                var row = paginatedRows[i];
+                                                <tr>
+                                                    <td class="row-number">@(startIndex + i + 1)</td>
+                                                    @foreach (DataColumn column in queryResult.Columns.Cast<DataColumn>())
+                                                    {
+                                                        @if (!hiddenColumns.Contains(column.ColumnName))
+                                                        {
+                                                            <td>
+                                                            @{
+                                                                var cellValue = row[column];
+                                                                var isImage = false;
+                                                                
+                                                                if (cellValue != null && cellValue != DBNull.Value)
+                                                                {
+                                                                    if (cellValue is byte[] bytes && bytes.Length > 0)
+                                                                    {
+                                                                        isImage = true;
+                                                                    }
+                                                                    else if (DatabaseService.IsImageColumn(column.ColumnName, column.DataType.Name))
+                                                                    {
+                                                                        isImage = true;
+                                                                    }
+                                                                }
+                                                                
+                                                                if (isImage)
+                                                                {
+                                                                    @RenderImageCell(row, column.ColumnName)
+                                                                }
+                                                                else
+                                                                {
+                                                                    <span class="cell-content">@(cellValue?.ToString() ?? "")</span>
+                                                                }
+                                                            }
+                                                            </td>
+                                                        }
+                                                    }
+                                                </tr>
+                                            }
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div class="pagination-section">
+                            <div class="pagination-left">
+                                <div class="page-size-selector">
+                                    <label class="page-size-label">Page Size:</label>
+                                    <select class="page-size-select" @bind="pageSize" @bind:after="OnPageSizeChanged">
+                                        <option value="10">10</option>
+                                        <option value="25">25</option>
+                                        <option value="50">50</option>
+                                        <option value="100">100</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="pagination-center">
+                                <div class="pagination-info">
+                                    Showing @((currentPage - 1) * pageSize + 1) to @(Math.Min(currentPage * pageSize, totalRecords)) of @totalRecords records
+                                </div>
+                            </div>
+                            <div class="pagination-controls">
+                                <button class="pagination-btn" @onclick="@(() => ChangePage(1))" disabled="@(currentPage == 1)">
+                                    First
+                                </button>
+                                <button class="pagination-btn" @onclick="@(() => ChangePage(currentPage - 1))" disabled="@(currentPage == 1)">
+                                    Previous
+                                </button>
+                                <span class="page-info">Page @currentPage of @totalPages</span>
+                                <button class="pagination-btn" @onclick="@(() => ChangePage(currentPage + 1))" disabled="@(currentPage >= totalPages)">
+                                    Next
+                                </button>
+                                <button class="pagination-btn" @onclick="@(() => ChangePage(totalPages))" disabled="@(currentPage >= totalPages)">
+                                    Last
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                }
+
+                @if (!string.IsNullOrEmpty(errorMessage))
+                {
+                    <div class="error-section">
+                        <div class="error-header">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/>
+                                <path d="M12 8V12M12 16H12.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                            </svg>
+                            <h4>Query Error</h4>
+                        </div>
+                        <div class="error-message">@errorMessage</div>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@if (showTemplateModal)
+{
+    <div class="modal-overlay" @onclick="CloseTemplateModal">
+        <div class="modal-content template-modal" @onclick:stopPropagation="true">
+            <div class="modal-header">
+                <h5>Query Templates</h5>
+                <button class="btn-close" @onclick="CloseTemplateModal">×</button>
+            </div>
+            <div class="modal-body">
+                <div class="templates-list">
+                    @foreach (var template in queryTemplates)
+                    {
+                        <div class="template-item" @onclick="@(() => LoadTemplate(template.Query))">
+                            <div class="template-title">@template.Title</div>
+                            <div class="template-description">@template.Description</div>
+                            <div class="template-query">@template.Query</div>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    // Helper classes - must be defined before use
+    private class QueryHistoryItem
+    {
+        public string Query { get; set; } = "";
+        public double ExecutionTime { get; set; }
+        public DateTime Timestamp { get; set; }
+        public int RowCount { get; set; }
+    }
+    
+    private class QueryTemplate
+    {
+        public string Title { get; set; } = "";
+        public string Description { get; set; } = "";
+        public string Query { get; set; } = "";
+    }
+    
+    // Field declarations
+    private string sqlQuery = "";
+    private DataTable? queryResult;
+    private string? errorMessage;
+    private bool isExecuting = false;
+    private double executionTime = 0;
+    private bool showHistory = false;
+    private bool showTemplateModal = false;
+    private CancellationTokenSource? cancellationTokenSource;
+    private int currentPage = 1;
+    private int pageSize = 25;
+    private int totalRecords = 0;
+    private int totalPages = 0;
+    
+    // Sorting and column management
+    private string? sortColumn;
+    private string? sortDirection = "asc";
+    private HashSet<string> hiddenColumns = new HashSet<string>();
+    private bool showHideFieldsModal = false;
+    
+    // Image modal
+    private bool showImageModal = false;
+    private string? currentImageSrc;
+    private string? currentImageFileName;
+    
+    private List<QueryHistoryItem> queryHistory = new();
+    
+    private List<QueryTemplate> queryTemplates = new()
+    {
+        new QueryTemplate
+        {
+            Title = "Select All",
+            Description = "Select all records from a table",
+            Query = "SELECT * FROM TableName;"
+        },
+        new QueryTemplate
+        {
+            Title = "Select with WHERE",
+            Description = "Select records with conditions",
+            Query = "SELECT * FROM TableName WHERE ColumnName = 'Value';"
+        },
+        new QueryTemplate
+        {
+            Title = "Select with JOIN",
+            Description = "Join two tables",
+            Query = "SELECT t1.*, t2.* FROM Table1 t1 INNER JOIN Table2 t2 ON t1.Id = t2.Table1Id;"
+        },
+        new QueryTemplate
+        {
+            Title = "Count Records",
+            Description = "Count total records",
+            Query = "SELECT COUNT(*) AS TotalRecords FROM TableName;"
+        },
+        new QueryTemplate
+        {
+            Title = "Group By",
+            Description = "Group and aggregate data",
+            Query = "SELECT ColumnName, COUNT(*) AS Count FROM TableName GROUP BY ColumnName;"
+        },
+        new QueryTemplate
+        {
+            Title = "Order By",
+            Description = "Sort results",
+            Query = "SELECT * FROM TableName ORDER BY ColumnName DESC;"
+        }
+    };
+
+    protected override void OnInitialized()
+    {
+        if (!DatabaseService.IsConnected)
+        {
+            ToastService.ShowWarning("Please connect to a database first", "Not Connected");
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        // Cancel query when navigating away or page changes
+        if (isExecuting)
+        {
+            CancelQuery();
+        }
+    }
+    
+    private int GetLineCount()
+    {
+        if (string.IsNullOrEmpty(sqlQuery))
+            return 1;
+        return sqlQuery.Split('\n').Length;
+    }
+    
+    private void HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.CtrlKey && e.Key == "Enter")
+        {
+            ExecuteQuery();
+        }
+        else if (e.Key == "Escape" && showImageModal)
+        {
+            CloseImageModal();
+        }
+    }
+    
+    private void ToggleHistory()
+    {
+        showHistory = !showHistory;
+    }
+    
+    private void ShowTemplates()
+    {
+        showTemplateModal = true;
+    }
+    
+    private void CloseTemplateModal()
+    {
+        showTemplateModal = false;
+    }
+    
+    private void LoadTemplate(string template)
+    {
+        sqlQuery = template;
+        showTemplateModal = false;
+        StateHasChanged();
+    }
+    
+    private void LoadQueryFromHistory(string query)
+    {
+        sqlQuery = query;
+        showHistory = false;
+        StateHasChanged();
+    }
+    
+    private void FormatQuery()
+    {
+        // Improved SQL formatting
+        if (string.IsNullOrWhiteSpace(sqlQuery))
+        {
+            ToastService.ShowWarning("No query to format", "Format");
+            return;
+        }
+        
+        try
+        {
+            var query = sqlQuery.Trim();
+            
+            // Normalize whitespace
+            query = System.Text.RegularExpressions.Regex.Replace(query, @"\s+", " ");
+            
+            // Add line breaks before major keywords (case-insensitive)
+            query = System.Text.RegularExpressions.Regex.Replace(query, @"\s+(SELECT|FROM|WHERE|INNER\s+JOIN|LEFT\s+JOIN|RIGHT\s+JOIN|FULL\s+JOIN|JOIN|ORDER\s+BY|GROUP\s+BY|HAVING|UNION|UNION\s+ALL|EXCEPT|INTERSECT)", 
+                "\n$1", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            
+            // Add line breaks after commas in SELECT lists
+            query = System.Text.RegularExpressions.Regex.Replace(query, @",\s+", ",\n    ");
+            
+            // Clean up multiple newlines
+            query = System.Text.RegularExpressions.Regex.Replace(query, @"\n\s*\n+", "\n");
+            
+            // Indent JOIN clauses
+            query = System.Text.RegularExpressions.Regex.Replace(query, @"\n(JOIN|INNER\s+JOIN|LEFT\s+JOIN|RIGHT\s+JOIN|FULL\s+JOIN)", 
+                "\n    $1", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            
+            // Indent WHERE, ORDER BY, GROUP BY, HAVING
+            query = System.Text.RegularExpressions.Regex.Replace(query, @"\n(WHERE|ORDER\s+BY|GROUP\s+BY|HAVING)", 
+                "\n$1", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            
+            sqlQuery = query.Trim();
+            StateHasChanged();
+            ToastService.ShowSuccess("Query formatted", "Format");
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Format failed: {ex.Message}", "Format Error");
+        }
+    }
+
+    private static string CsvEscape(string? value)
+    {
+        // RFC 4180-ish: wrap in quotes and double any internal quotes.
+        // Implemented without string-escape-heavy literals to keep Razor parsing stable.
+        var s = value ?? string.Empty;
+        var sb = new StringBuilder(s.Length + 2);
+        sb.Append('"');
+        foreach (var ch in s)
+        {
+            if (ch == '"')
+            {
+                sb.Append('"');
+            }
+            sb.Append(ch);
+        }
+        sb.Append('"');
+        return sb.ToString();
+    }
+    
+    private async Task ExportToCsv()
+    {
+        if (queryResult == null || queryResult.Rows.Count == 0)
+        {
+            ToastService.ShowWarning("No data to export", "Export");
+            return;
+        }
+        
+        try
+        {
+            var csv = new StringBuilder();
+            
+            // Headers
+            var headerValues = new List<string>(queryResult.Columns.Count);
+            foreach (DataColumn col in queryResult.Columns)
+            {
+                headerValues.Add(CsvEscape(col.ColumnName));
+            }
+            csv.AppendLine(string.Join(",", headerValues));
+            
+            // Rows
+            foreach (DataRow row in queryResult.Rows)
+            {
+                var rowValues = new List<string>(queryResult.Columns.Count);
+                foreach (var v in row.ItemArray)
+                {
+                    rowValues.Add(CsvEscape(v == DBNull.Value ? string.Empty : v?.ToString()));
+                }
+                csv.AppendLine(string.Join(",", rowValues));
+            }
+            
+            // Download using JavaScript
+            var fileName = $"query_results_{DateTime.Now:yyyyMMdd_HHmmss}.csv";
+            var csvContent = csv.ToString();
+            var bytes = Encoding.UTF8.GetBytes(csvContent);
+            var base64 = Convert.ToBase64String(bytes);
+            
+            await JSRuntime.InvokeVoidAsync("downloadCsvFile", fileName, base64);
+            
+            ToastService.ShowSuccess($"Exported {queryResult.Rows.Count} rows to CSV", "Export");
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Export failed: {ex.Message}", "Export Error");
+        }
+    }
+
+    private async Task ExecuteQuery()
+    {
+        if (string.IsNullOrWhiteSpace(sqlQuery))
+        {
+            ToastService.ShowWarning("Please enter a SQL query", "Empty Query");
+            return;
+        }
+
+        if (!DatabaseService.IsConnected)
+        {
+            ToastService.ShowError("Not connected to database", "Connection Error");
+            return;
+        }
+
+        // Validate query - only allow SELECT statements
+        if (!IsSelectQuery(sqlQuery))
+        {
+            ToastService.ShowError("Only SELECT queries are allowed. CREATE, INSERT, UPDATE, DELETE, DROP, TRUNCATE, and other modification statements are not permitted.", "Invalid Query");
+            return;
+        }
+
+        // Cancel any existing query
+        CancelQuery();
+
+        isExecuting = true;
+        errorMessage = null;
+        queryResult = null;
+        executionTime = 0;
+        currentPage = 1;
+        sortColumn = null;
+        sortDirection = "asc";
+        hiddenColumns.Clear();
+        cancellationTokenSource = new CancellationTokenSource();
+
+        try
+        {
+            var startTime = DateTime.Now;
+            queryResult = await DatabaseService.ExecuteQueryAsync(sqlQuery, cancellationTokenSource.Token);
+            var endTime = DateTime.Now;
+            executionTime = (endTime - startTime).TotalMilliseconds;
+
+            // Calculate pagination
+            totalRecords = queryResult.Rows.Count;
+            totalPages = (int)Math.Ceiling((double)totalRecords / pageSize);
+
+            // Record query performance
+            PerformanceService.RecordQuery(sqlQuery, executionTime);
+            
+            // Add to history
+            queryHistory.Add(new QueryHistoryItem
+            {
+                Query = sqlQuery,
+                ExecutionTime = executionTime,
+                Timestamp = DateTime.Now,
+                RowCount = queryResult.Rows.Count
+            });
+
+            ToastService.ShowSuccess($"Query executed successfully. {queryResult.Rows.Count} row(s) returned.", "Success");
+        }
+        catch (OperationCanceledException)
+        {
+            queryResult = null;
+            errorMessage = "Query execution was cancelled.";
+            ToastService.ShowInfo("Query execution cancelled", "Cancelled");
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            ToastService.ShowError($"Query execution failed: {ex.Message}", "Error");
+        }
+        finally
+        {
+            isExecuting = false;
+            cancellationTokenSource = null;
+        }
+    }
+
+    private bool IsSelectQuery(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+            return false;
+
+        // Remove comments and normalize whitespace
+        var normalizedQuery = System.Text.RegularExpressions.Regex.Replace(
+            query, 
+            @"(--.*?$|/\*.*?\*/)", 
+            "", 
+            System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        
+        normalizedQuery = System.Text.RegularExpressions.Regex.Replace(normalizedQuery, @"\s+", " ").Trim();
+
+        // Check if query starts with SELECT (case-insensitive)
+        if (!System.Text.RegularExpressions.Regex.IsMatch(normalizedQuery, @"^\s*SELECT\s+", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        {
+            return false;
+        }
+
+        // Block dangerous keywords anywhere in the query
+        var dangerousKeywords = new[] 
+        { 
+            "CREATE", "INSERT", "UPDATE", "DELETE", "DROP", "TRUNCATE", 
+            "ALTER", "EXEC", "EXECUTE", "MERGE", "REPLACE", "GRANT", 
+            "REVOKE", "DENY", "BACKUP", "RESTORE", "BULK", "COPY"
+        };
+
+        var upperQuery = normalizedQuery.ToUpper();
+        foreach (var keyword in dangerousKeywords)
+        {
+            // Use word boundary to avoid false positives (e.g., "SELECT" containing "ELECT")
+            if (System.Text.RegularExpressions.Regex.IsMatch(upperQuery, @"\b" + keyword + @"\b"))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void CancelQuery()
+    {
+        if (isExecuting)
+        {
+            if (cancellationTokenSource != null && !cancellationTokenSource.Token.IsCancellationRequested)
+            {
+                cancellationTokenSource.Cancel();
+                cancellationTokenSource.Dispose();
+                cancellationTokenSource = null;
+            }
+            isExecuting = false;
+            queryResult = null;
+            errorMessage = "Query execution was cancelled by user.";
+            ToastService.ShowInfo("Query execution cancelled", "Cancelled");
+            StateHasChanged();
+        }
+    }
+
+    private List<DataRow> GetPaginatedRows()
+    {
+        if (queryResult == null || queryResult.Rows.Count == 0)
+            return new List<DataRow>();
+
+        // Apply sorting if needed
+        var rows = queryResult.Rows.Cast<DataRow>().ToList();
+        
+        if (!string.IsNullOrEmpty(sortColumn) && queryResult.Columns.Contains(sortColumn))
+        {
+            if (sortDirection == "asc")
+            {
+                rows = rows.OrderBy(r => r[sortColumn] == DBNull.Value ? null : r[sortColumn]).ToList();
+            }
+            else
+            {
+                rows = rows.OrderByDescending(r => r[sortColumn] == DBNull.Value ? null : r[sortColumn]).ToList();
+            }
+        }
+
+        // Apply pagination
+        var startIndex = (currentPage - 1) * pageSize;
+        var endIndex = Math.Min(startIndex + pageSize, rows.Count);
+        var paginatedRows = new List<DataRow>();
+
+        for (int i = startIndex; i < endIndex; i++)
+        {
+            paginatedRows.Add(rows[i]);
+        }
+
+        return paginatedRows;
+    }
+    
+    private void SortBy(string column)
+    {
+        if (sortColumn == column)
+        {
+            sortDirection = sortDirection == "asc" ? "desc" : "asc";
+        }
+        else
+        {
+            sortColumn = column;
+            sortDirection = "asc";
+        }
+        currentPage = 1;
+        StateHasChanged();
+    }
+    
+    private void ShowHideFieldsModal()
+    {
+        showHideFieldsModal = true;
+    }
+
+    private void CloseHideFieldsModal()
+    {
+        showHideFieldsModal = false;
+    }
+
+    private void HideColumn(string column)
+    {
+        if (!hiddenColumns.Contains(column))
+        {
+            hiddenColumns.Add(column);
+        }
+    }
+
+    private void ShowColumn(string column)
+    {
+        if (hiddenColumns.Contains(column))
+        {
+            hiddenColumns.Remove(column);
+        }
+    }
+
+    private void ShowAllColumns()
+    {
+        hiddenColumns.Clear();
+    }
+    
+    private RenderFragment RenderImageCell(DataRow row, string columnName)
+    {
+        return builder =>
+        {
+            var value = row[columnName];
+            if (value == null || value == DBNull.Value)
+            {
+                builder.AddContent(0, "");
+                return;
+            }
+
+            byte[]? imageBytes = null;
+            if (value is byte[] bytes)
+            {
+                imageBytes = bytes;
+            }
+            else if (value is string strValue && !string.IsNullOrEmpty(strValue))
+            {
+                try
+                {
+                    imageBytes = Convert.FromBase64String(strValue);
+                }
+                catch
+                {
+                    builder.AddContent(0, strValue);
+                    return;
+                }
+            }
+
+            if (imageBytes != null && imageBytes.Length > 0)
+            {
+                var base64 = Convert.ToBase64String(imageBytes);
+                var imageType = DetectImageType(imageBytes);
+                var imageSrc = $"data:image/{imageType};base64,{base64}";
+                var fileExtension = imageType == "png" ? "png" : (imageType == "gif" ? "gif" : "jpg");
+                
+                builder.OpenElement(0, "div");
+                builder.AddAttribute(1, "class", "image-preview-container");
+                builder.OpenElement(2, "img");
+                builder.AddAttribute(3, "src", imageSrc);
+                builder.AddAttribute(4, "class", "image-thumbnail");
+                builder.AddAttribute(5, "alt", "Preview");
+                builder.AddAttribute(6, "onclick", EventCallback.Factory.Create<Microsoft.AspNetCore.Components.Web.MouseEventArgs>(this, () => ShowImageModal(imageSrc, $"{columnName}_{row.Table.Rows.IndexOf(row)}.{fileExtension}")));
+                builder.AddAttribute(7, "style", "cursor: pointer; max-width: 100px; max-height: 100px;");
+                builder.CloseElement();
+                builder.CloseElement();
+            }
+            else
+            {
+                builder.AddContent(0, "");
+            }
+        };
+    }
+
+    private void ShowImageModal(string imageSrc, string fileName)
+    {
+        currentImageSrc = imageSrc;
+        currentImageFileName = fileName;
+        showImageModal = true;
+    }
+
+    private void CloseImageModal()
+    {
+        showImageModal = false;
+        currentImageSrc = null;
+        currentImageFileName = null;
+    }
+
+    private async Task DownloadImage()
+    {
+        if (string.IsNullOrEmpty(currentImageSrc) || string.IsNullOrEmpty(currentImageFileName))
+            return;
+
+        try
+        {
+            var base64Data = currentImageSrc.Split(',')[1];
+            var imageBytes = Convert.FromBase64String(base64Data);
+            await JSRuntime.InvokeVoidAsync("downloadFile", currentImageFileName, Convert.ToBase64String(imageBytes));
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError($"Error downloading image: {ex.Message}", "Download Failed");
+        }
+    }
+
+    private string DetectImageType(byte[] imageBytes)
+    {
+        if (imageBytes.Length < 4)
+            return "jpeg";
+
+        if (imageBytes[0] == 0x89 && imageBytes[1] == 0x50 && imageBytes[2] == 0x4E && imageBytes[3] == 0x47)
+            return "png";
+
+        if (imageBytes[0] == 0x47 && imageBytes[1] == 0x49 && imageBytes[2] == 0x46 && imageBytes[3] == 0x38)
+            return "gif";
+
+        if (imageBytes[0] == 0xFF && imageBytes[1] == 0xD8 && imageBytes[2] == 0xFF)
+            return "jpeg";
+
+        if (imageBytes[0] == 0x42 && imageBytes[1] == 0x4D)
+            return "bmp";
+
+        return "jpeg";
+    }
+
+    private void ChangePage(int page)
+    {
+        if (page >= 1 && page <= totalPages)
+        {
+            // Cancel query if executing
+            if (isExecuting)
+            {
+                CancelQuery();
+            }
+            currentPage = page;
+            StateHasChanged();
+        }
+    }
+
+    private void OnPageSizeChanged()
+    {
+        totalPages = (int)Math.Ceiling((double)totalRecords / pageSize);
+        if (currentPage > totalPages)
+        {
+            currentPage = totalPages > 0 ? totalPages : 1;
+        }
+        StateHasChanged();
+    }
+
+    private void ClearQuery()
+    {
+        sqlQuery = "";
+        queryResult = null;
+        errorMessage = null;
+    }
+
+    private void NavigateToConnection()
+    {
+        NavigationManager.NavigateTo("/connection");
+    }
+}
+
